@@ -456,11 +456,14 @@ class TradingBot:
         except Exception as exc:
             errors.append(f"Open-order query failed: {str(exc)[:200]}")
 
-        symbols = sorted({
-            str(item.get("symbol"))
-            for item in self.pending_orders.values()
-            if item.get("symbol")
-        })
+        symbols = sorted(
+            {
+                str(item.get("symbol"))
+                for item in self.pending_orders.values()
+                if item.get("symbol")
+            }
+            | {str(symbol) for symbol in self.positions}
+        )
         for symbol in symbols:
             try:
                 history.extend(self.exchange.get_order_history(symbol, limit=100))
@@ -491,6 +494,18 @@ class TradingBot:
                     order_id and candidate_id == order_id
                 ):
                     matches.append(order)
+
+            if not matches and order_id:
+                try:
+                    status_order = self.exchange.get_order_status(
+                        str(item.get("symbol") or ""), order_id
+                    )
+                    if status_order:
+                        matches.append(status_order)
+                except Exception as exc:
+                    errors.append(
+                        f"Order-status query failed for {item.get('symbol')}: {str(exc)[:200]}"
+                    )
 
             if len(matches) == 1:
                 matched = matches[0]
