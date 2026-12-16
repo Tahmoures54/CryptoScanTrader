@@ -1143,6 +1143,40 @@ class BotSettingsWindow(BaseDialog):
             padx=T.PAD_MD, pady=T.PAD_MD,
         )
         sf.pack(fill="x")
+        tk.Label(
+            sf, text="Signal strategy:",
+            font=T.font(size=T.FONT_SM),
+            bg=T.BG_APP, fg=T.TEXT_SECONDARY,
+        ).pack(anchor="w", pady=(0, T.PAD_XS))
+        self._strategy_var = tk.StringVar(
+            value=getattr(self.config, "strategy", "advanced")
+        )
+        self._strategy_cb = ttk.Combobox(
+            sf,
+            textvariable=self._strategy_var,
+            values=[
+                "advanced", "composite", "basic", "momentum",
+                "mean_reversion", "trend_pullback", "breakout",
+                "indicator_rsi", "indicator_macd",
+                "indicator_bollinger", "indicator_combo",
+            ],
+            state="readonly",
+            width=28,
+        )
+        self._strategy_cb.pack(anchor="w", fill="x")
+        tk.Label(
+            sf,
+            text=(
+                "Advanced is the existing default. Indicator strategies use "
+                "RSI re-entry, MACD crossovers, Bollinger re-entry, or a "
+                "two-of-three confirmation. All orders still pass through "
+                "the shared risk controls."
+            ),
+            justify="left", wraplength=540,
+            font=T.font(size=T.FONT_XS),
+            bg=T.BG_APP, fg=T.TEXT_MUTED,
+        ).pack(anchor="w", pady=(T.PAD_XS, T.PAD_MD))
+
         self._use_ai_var = tk.BooleanVar(value=getattr(self.config, "use_ai", False))
         tk.Checkbutton(
             sf, text="Use AI-enhanced signals",
@@ -1191,6 +1225,7 @@ class BotSettingsWindow(BaseDialog):
             raw = var.get()
             setattr(self.config, key, int(raw) if key == "max_positions" else float(raw))
 
+        self.config.strategy           = self._strategy_var.get().strip() or "advanced"
         self.config.use_ai              = self._use_ai_var.get()
         self.config.min_signal_strength = self._strength_var.get()
 
