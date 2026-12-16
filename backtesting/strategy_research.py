@@ -132,11 +132,14 @@ class BinanceHistoricalDataProvider:
         if not rows:
             raise RuntimeError(f"Binance returned no OHLCV data for {symbol} {timeframe}.")
         df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
-        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True, errors="coerce")
         for col in ("open", "high", "low", "close", "volume"):
             df[col] = pd.to_numeric(df[col], errors="coerce")
-        df = df.dropna(subset=["timestamp", "open", "high", "low", "close"])
-        df = df.drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
+        if df["timestamp"].isna().any():
+            raise RuntimeError("Binance returned invalid candle timestamps.")
+        # Do not silently sort or deduplicate market data: doing so can hide
+        # provider corruption and change the chronological simulation.
+        _validate_ohlcv_frame(df)
         # Exclude an unfinished candle to avoid using information that was not
         # available at the time of the simulated decision.
         duration = _timeframe_ms(timeframe)
@@ -152,6 +155,38 @@ def _timeframe_ms(value: str) -> int:
         return int(value[:-1]) * units[value[-1]]
     except (ValueError, KeyError, IndexError):
         raise ValueError(f"Unsupported timeframe: {value}")
+
+
+def _validate_ohlcv_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Reject malformed or non-chronological candles instead of repairing them."""
+    required = ("timestamp", "open", "high", "low", "close", "volume")
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise ValueError(f"OHLCV data is missing columns: {', '.join(missing)}.")
+    work = df.loc[:, required].copy()
+    work["timestamp"] = pd.to_datetime(work["timestamp"], utc=True, errors="coerce")
+    if work["timestamp"].isna().any():
+        raise ValueError("OHLCV timestamps must be valid and timezone-aware values.")
+    if work["timestamp"].duplicated().any():
+        raise ValueError("OHLCV data contains duplicate candle timestamps.")
+    if not work["timestamp"].is_monotonic_increasing:
+        raise ValueError("OHLCV candles must be strictly chronological; sorting is not applied.")
+    for column in ("open", "high", "low", "close", "volume"):
+        work[column] = pd.to_numeric(work[column], errors="coerce")
+    values = work[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("OHLCV data contains missing or non-finite numeric values.")
+    if (work[["open", "high", "low", "close"]] <= 0).any().any():
+        raise ValueError("OHLC prices must be strictly positive.")
+    if (work["volume"] < 0).any():
+        raise ValueError("OHLCV volume cannot be negative.")
+    invalid_range = (
+        (work["high"] < work[["open", "close", "low"]].max(axis=1))
+        | (work["low"] > work[["open", "close", "high"]].min(axis=1))
+    )
+    if invalid_range.any():
+        raise ValueError("OHLC candle high/low values do not contain open and close.")
+    return work.reset_index(drop=True)
 
 
 def _market_regimes(df: pd.DataFrame) -> pd.Series:
@@ -284,11 +319,7 @@ def run_strategy_backtest(
         raise ValueError(f"OHLCV data is missing columns: {', '.join(sorted(missing))}.")
     if len(df) < max(config.warmup_bars + 5, 60):
         raise ValueError("Insufficient candles for warm-up and meaningful testing.")
-    work = df.copy().reset_index(drop=True)
-    for col in ("open", "high", "low", "close", "volume"):
-        work[col] = pd.to_numeric(work[col], errors="coerce")
-    if work[list(required - {"timestamp"})].isna().any().any() or (work["close"] <= 0).any():
-        raise ValueError("OHLCV data contains invalid prices or volumes.")
+    work = _validate_ohlcv_frame(df)
     work = _signal_frame(work, strategy, custom_strategy)
     capital = float(config.initial_capital)
     equity_curve = [capital]
@@ -421,11 +452,107 @@ def compare_strategies(
         "symbol": config.symbol, "timeframe": config.timeframe,
         "cost_model": {"commission_pct_per_side": config.commission_pct, "slippage_pct_per_side": config.slippage_pct},
         "results": results,
+        # Avoid presenting tiny samples as a meaningful leaderboard.
         "ranking": sorted(
             [{"strategy": r["strategy"], "net_return_pct": r["net_return_pct"],
               "max_drawdown_pct": r["max_drawdown_pct"], "profit_factor": r["profit_factor"],
-              "trades": r["total_trades"]} for r in results],
+              "trades": r["total_trades"]} for r in results if r["total_trades"] >= 10],
             key=lambda item: (item["net_return_pct"], -item["max_drawdown_pct"]), reverse=True,
         ),
+        "ranking_min_trades": 10,
+        "ranking_excluded": [
+            {"strategy": r["strategy"], "trades": r["total_trades"]}
+            for r in results if r["total_trades"] < 10
+        ],
         "warning": "Historical simulation only. Results are not a promise of future returns; validate out-of-sample and on Spot Testnet.",
+    }
+
+
+
+def walk_forward_validate(
+    df: pd.DataFrame,
+    config: ResearchConfig,
+    strategy: str = "indicator_rsi",
+    custom_strategy: Optional[Dict[str, Any]] = None,
+    test_bars: int = 168,
+    step_bars: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Evaluate sequential unseen windows; each fold uses only prior candles as warm-up."""
+    data = _validate_ohlcv_frame(df)
+    if test_bars < 10:
+        raise ValueError("test_bars must be at least 10.")
+    step = test_bars if step_bars is None else step_bars
+    if step < test_bars:
+        raise ValueError("step_bars must be at least test_bars to prevent overlapping holdout windows.")
+    warmup = max(config.warmup_bars, 220)
+    folds = []
+    test_start = warmup
+    fold_number = 1
+    while test_start + test_bars <= len(data):
+        fold_frame = data.iloc[test_start - warmup:test_start + test_bars].reset_index(drop=True)
+        fold_config = ResearchConfig(**{**asdict(config), "warmup_bars": warmup})
+        result = run_strategy_backtest(fold_frame, fold_config, strategy, custom_strategy)
+        folds.append({
+            "fold": fold_number,
+            "warmup_start": str(fold_frame.iloc[0]["timestamp"]),
+            "test_start": str(fold_frame.iloc[warmup]["timestamp"]),
+            "test_end": str(fold_frame.iloc[-1]["timestamp"]),
+            "test_bars": test_bars,
+            "trades": result.total_trades,
+            "net_return_pct": result.net_return_pct,
+            "max_drawdown_pct": result.max_drawdown_pct,
+            "profit_factor": result.profit_factor,
+        })
+        fold_number += 1
+        test_start += step
+    if not folds:
+        raise ValueError("Not enough candles for one walk-forward fold after warm-up.")
+    returns = [item["net_return_pct"] for item in folds]
+    return {
+        "method": "anchored chronological walk-forward",
+        "strategy": strategy,
+        "fold_count": len(folds),
+        "total_test_trades": sum(item["trades"] for item in folds),
+        "mean_fold_return_pct": round(float(np.mean(returns)), 4),
+        "median_fold_return_pct": round(float(np.median(returns)), 4),
+        "profitable_folds": sum(value > 0 for value in returns),
+        "folds": folds,
+        "warning": "Fold results are sequential holdout evaluations, not proof of future profitability. No parameters are fitted on test windows.",
+    }
+
+
+def cost_sensitivity_analysis(
+    df: pd.DataFrame,
+    config: ResearchConfig,
+    strategy: str = "indicator_rsi",
+    commission_multipliers: Iterable[float] = (1.0, 1.5, 2.0),
+    slippage_multipliers: Iterable[float] = (1.0, 1.5, 2.0),
+    custom_strategy: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Re-run the same strategy under progressively harsher execution costs."""
+    data = _validate_ohlcv_frame(df)
+    scenarios = []
+    for fee_mult in commission_multipliers:
+        for slip_mult in slippage_multipliers:
+            fee = config.commission_pct * float(fee_mult)
+            slip = config.slippage_pct * float(slip_mult)
+            scenario_config = ResearchConfig(**{
+                **asdict(config), "commission_pct": fee, "slippage_pct": slip
+            })
+            scenario_config.validate()
+            result = run_strategy_backtest(data, scenario_config, strategy, custom_strategy)
+            scenarios.append({
+                "commission_multiplier": float(fee_mult),
+                "slippage_multiplier": float(slip_mult),
+                "commission_pct_per_side": fee,
+                "slippage_pct_per_side": slip,
+                "net_return_pct": result.net_return_pct,
+                "trades": result.total_trades,
+                "max_drawdown_pct": result.max_drawdown_pct,
+            })
+    return {
+        "strategy": strategy,
+        "base_commission_pct_per_side": config.commission_pct,
+        "base_slippage_pct_per_side": config.slippage_pct,
+        "scenarios": scenarios,
     }

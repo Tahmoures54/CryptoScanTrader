@@ -111,3 +111,85 @@ def test_custom_exit_rule_closes_on_next_candle_open():
     result = run_strategy_backtest(candles(), config(), "custom", spec)
     assert result.total_trades >= 1
     assert any(t["exit_reason"] == "strategy_exit" for t in result.trades)
+
+
+
+def test_ohlcv_validation_rejects_duplicate_and_out_of_order_timestamps():
+    duplicate = candles()
+    duplicate.loc[10, "timestamp"] = duplicate.loc[9, "timestamp"]
+    with pytest.raises(ValueError, match="duplicate"):
+        run_strategy_backtest(duplicate, config(), "custom", always_enter_custom())
+
+    unordered = candles()
+    unordered.loc[10, "timestamp"], unordered.loc[11, "timestamp"] = (
+        unordered.loc[11, "timestamp"], unordered.loc[10, "timestamp"]
+    )
+    with pytest.raises(ValueError, match="chronological"):
+        run_strategy_backtest(unordered, config(), "custom", always_enter_custom())
+
+
+def test_ohlcv_validation_rejects_impossible_ranges_and_negative_volume():
+    impossible = candles()
+    impossible.loc[25, "high"] = impossible.loc[25, "low"] - 1
+    with pytest.raises(ValueError, match="high/low"):
+        run_strategy_backtest(impossible, config(), "custom", always_enter_custom())
+
+    negative_volume = candles()
+    negative_volume.loc[25, "volume"] = -1
+    with pytest.raises(ValueError, match="negative"):
+        run_strategy_backtest(negative_volume, config(), "custom", always_enter_custom())
+
+
+def test_walk_forward_uses_sequential_holdout_folds():
+    from backtesting.strategy_research import walk_forward_validate
+
+    report = walk_forward_validate(
+        candles(520), config(), "custom", always_enter_custom(), test_bars=50
+    )
+    assert report["fold_count"] == 6
+    assert report["total_test_trades"] >= 2
+    assert report["folds"][0]["test_end"] < report["folds"][1]["test_start"]
+    assert report["method"] == "anchored chronological walk-forward"
+
+
+def test_walk_forward_rejects_insufficient_holdout_data():
+    from backtesting.strategy_research import walk_forward_validate
+
+    with pytest.raises(ValueError, match="one walk-forward fold"):
+        walk_forward_validate(candles(250), config(), "custom", always_enter_custom(), test_bars=50)
+
+
+def test_cost_sensitivity_reuses_strategy_under_higher_execution_costs():
+    from backtesting.strategy_research import cost_sensitivity_analysis
+
+    report = cost_sensitivity_analysis(
+        candles(), config(), "custom",
+        commission_multipliers=(1, 2), slippage_multipliers=(1, 2),
+        custom_strategy=always_enter_custom(),
+    )
+    assert len(report["scenarios"]) == 4
+    base = next(s for s in report["scenarios"]
+                if s["commission_multiplier"] == 1 and s["slippage_multiplier"] == 1)
+    stressed = next(s for s in report["scenarios"]
+                    if s["commission_multiplier"] == 2 and s["slippage_multiplier"] == 2)
+    assert stressed["net_return_pct"] < base["net_return_pct"]
+
+
+def test_strategy_ranking_excludes_insufficient_trade_samples():
+    result = compare_strategies(
+        candles(), config(), ["indicator_rsi", "indicator_macd"]
+    )
+    assert result["ranking_min_trades"] == 10
+    assert all(item["trades"] >= 10 for item in result["ranking"])
+    assert all(item["trades"] < 10 for item in result["ranking_excluded"])
+
+
+
+def test_walk_forward_rejects_overlapping_holdout_windows():
+    from backtesting.strategy_research import walk_forward_validate
+
+    with pytest.raises(ValueError, match="prevent overlapping"):
+        walk_forward_validate(
+            candles(520), config(), "custom", always_enter_custom(),
+            test_bars=50, step_bars=25,
+        )
