@@ -48,3 +48,7 @@ Before any real-money deployment:
 6. Keep live execution disabled until independent review confirms risk limits, order state recovery and exchange filters.
 
 No order placement or live-trading safety restriction is changed by this module.
+
+## Report reproducibility
+
+Each JSON report records the symbol, timeframe, tested period, configured fee and slippage assumptions, per-strategy trade ledger, and market-regime aggregates. Preserve the report alongside the exact rule definition and software revision when comparing later experiments.
