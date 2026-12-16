@@ -256,6 +256,46 @@ class TradingBot:
                 exc,
             )
 
+    def _submit_order_with_intent(
+        self, symbol: str, side: str, quantity: float, intent: str
+    ):
+        """Persist an idempotent order intent before sending any exchange request."""
+        client_order_id = "cs-" + uuid.uuid4().hex[:24]
+        intent_key = f"{intent}-intent-{client_order_id}"
+        self.pending_orders[intent_key] = {
+            "symbol": symbol,
+            "side": side,
+            "requested_qty": float(quantity),
+            "client_order_id": client_order_id,
+            "status": "submitting",
+            "created_at": datetime.now().isoformat(),
+        }
+        self._persist_state()
+        try:
+            result = self.exchange.place_order(
+                symbol=symbol,
+                side=side,
+                order_type="market",
+                quantity=quantity,
+                clientOrderId=client_order_id,
+            )
+        except Exception as exc:
+            self.pending_orders[intent_key]["status"] = "submission_unknown"
+            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            self.recovery_required = True
+            self._persist_state()
+            raise
+
+        self.pending_orders[intent_key]["status"] = "response_received"
+        self.pending_orders[intent_key]["order_id"] = result.get("order_id")
+        self.pending_orders[intent_key]["execution"] = {
+            key: result.get(key)
+            for key in ("status", "executed_qty", "executed_quantity", "executed_price")
+            if result.get(key) is not None
+        }
+        self._persist_state()
+        return result, intent_key
+
     def _init_exchange(self) -> None:
         exchange_id = (
             getattr(self.config, "exchange", "") or "simulator"
@@ -544,9 +584,8 @@ class TradingBot:
             "📉 Closing %s on %s (%s)", pos["side"].upper(), symbol, reason
         )
         try:
-            order = self.exchange.place_order(
-                symbol=symbol, side=exchange_side,
-                order_type="market", quantity=qty,
+            order, intent_key = self._submit_order_with_intent(
+                symbol, exchange_side, qty, "close"
             )
         except Exception as e:
             logger.error("Failed to close position for %s: %s", symbol, e)
@@ -566,7 +605,10 @@ class TradingBot:
                     "status": order.get("status"),
                     "requested_qty": float(qty),
                     "executed_qty": executed_qty,
+                    "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
                 }
+                if intent_key in self.pending_orders:
+                    self.pending_orders[intent_key]["status"] = "execution_unknown"
             self._persist_state()
             logger.critical(
                 "Close result for %s is uncertain (order=%s); retaining local "
@@ -598,11 +640,15 @@ class TradingBot:
                 "status": order.get("status"),
                 "requested_qty": float(qty),
                 "executed_qty": executed_qty,
+                "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
             }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_close_review"
             self.recovery_required = True
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
+                self.pending_orders.pop(intent_key, None)
 
         with self.lock:
             self.total_pnl += net_pnl
@@ -737,9 +783,8 @@ class TradingBot:
             return
 
         try:
-            execution = self.exchange.place_order(
-                symbol=order["symbol"], side="buy",
-                order_type="market", quantity=qty,
+            execution, intent_key = self._submit_order_with_intent(
+                order["symbol"], "buy", qty, "confirmed-entry"
             )
         except Exception as e:
             logger.error(
@@ -754,13 +799,8 @@ class TradingBot:
         fill_price = float(execution.get("executed_price") or 0.0)
         if filled_qty <= 0 or fill_price <= 0:
             self.recovery_required = True
-            self.pending_orders["execution-unknown-" + str(execution.get("order_id") or uuid.uuid4())] = {
-                "symbol": order["symbol"],
-                "status": "execution_unknown",
-                "requested_qty": qty,
-                "order_id": execution.get("order_id"),
-                "raw_status": execution.get("status"),
-            }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "execution_unknown"
             self._persist_state()
             logger.critical(
                 "Confirmed entry %s has no verifiable fill; trading blocked for reconciliation.",
@@ -774,14 +814,8 @@ class TradingBot:
             return
         if filled_qty + 1e-12 < qty or str(execution.get("status") or "").lower() not in ("closed", "filled"):
             self.recovery_required = True
-            self.pending_orders["partial-fill-" + str(execution.get("order_id") or uuid.uuid4())] = {
-                "symbol": order["symbol"],
-                "status": "partial_fill_review",
-                "order_id": execution.get("order_id"),
-                "requested_qty": qty,
-                "executed_qty": filled_qty,
-                "executed_price": fill_price,
-            }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_fill_review"
             logger.critical(
                 "Entry %s is partial or unconfirmed; only the confirmed fill is tracked "
                 "and new trading is blocked pending reconciliation.", order["symbol"],
@@ -791,6 +825,8 @@ class TradingBot:
 
         trade_id = str(uuid.uuid4())
         with self.lock:
+            if not self.recovery_required:
+                self.pending_orders.pop(intent_key, None)
             self.positions[order["symbol"]] = {
                 "trade_id":            trade_id,
                 "side":                "long",
@@ -1086,9 +1122,8 @@ class TradingBot:
             return
 
         try:
-            order = self.exchange.place_order(
-                symbol=symbol, side="buy",
-                order_type="market", quantity=qty,
+            order, intent_key = self._submit_order_with_intent(
+                symbol, "buy", qty, "entry"
             )
         except Exception as e:
             logger.error("Order placement failed for %s: %s", symbol, e)
@@ -1098,14 +1133,8 @@ class TradingBot:
         executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
         if executed_price <= 0 or executed_qty <= 0 or executed_qty > qty * 1.000001:
             self.recovery_required = True
-            self.pending_orders["entry-unknown-" + str(order.get("order_id") or uuid.uuid4())] = {
-                "symbol": symbol,
-                "status": "execution_unknown",
-                "order_id": order.get("order_id"),
-                "requested_qty": qty,
-                "executed_qty": executed_qty,
-                "executed_price": executed_price,
-            }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "execution_unknown"
             self._persist_state()
             logger.critical(
                 "Entry result for %s is not verifiable; trading blocked pending reconciliation.",
@@ -1114,18 +1143,14 @@ class TradingBot:
             return
         if executed_qty + 1e-12 < qty or str(order.get("status") or "").lower() not in ("closed", "filled"):
             self.recovery_required = True
-            self.pending_orders["entry-partial-" + str(order.get("order_id") or uuid.uuid4())] = {
-                "symbol": symbol,
-                "status": "partial_fill_review",
-                "order_id": order.get("order_id"),
-                "requested_qty": qty,
-                "executed_qty": executed_qty,
-                "executed_price": executed_price,
-            }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_fill_review"
             logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
         trade_id       = str(uuid.uuid4())
 
         with self.lock:
+            if not self.recovery_required:
+                self.pending_orders.pop(intent_key, None)
             self.positions[symbol] = {
                 "trade_id":            trade_id,
                 "side":                side,
