@@ -39,6 +39,11 @@ from core.encryption import decrypt_user_status, encrypt_user_status, get_device
 
 logger = logging.getLogger(__name__)
 
+
+class StatusIntegrityError(RuntimeError):
+    """Existing user-status data is unreadable or belongs to another device."""
+
+
 # ══════════════════════════════════════════════════════════════
 # Module-level lock — تمام عملیات I/O از اینجا رد می‌شود
 # ══════════════════════════════════════════════════════════════
@@ -131,7 +136,8 @@ def _normalize(
     s.setdefault("refresh_count", DAILY_FREE_REFRESH_LIMIT)
     s.setdefault("last_refresh_date", today_str)
     s.setdefault("used_tx_hashes", [])
-    s["last_system_time"] = now_sys
+    # Reading status must not mutate the persisted clock on every UI refresh.
+    s.setdefault("last_system_time", now_sys)
 
     if s.get("trial_active"):
         days = _days_since(s.get("trial_start"), today)
@@ -221,13 +227,17 @@ def _read_raw(did: str) -> Dict[str, Any]:
         with open(USER_STATUS_FILE, "rb") as f:
             raw = f.read()
         decrypted = decrypt_user_status(raw, did)
-        if isinstance(decrypted, dict):
+        # An empty result is the decryption API's failure sentinel. A valid
+        # account status is never an empty object, so fail closed rather than
+        # silently manufacturing a fresh trial.
+        if isinstance(decrypted, dict) and decrypted:
             return decrypted
-        logger.warning("Decrypted status is not a dict — resetting.")
-        return {}
+        raise StatusIntegrityError("User status could not be authenticated or decoded.")
+    except StatusIntegrityError:
+        raise
     except Exception as exc:
-        logger.warning("Failed to read user status (%s) — resetting.", exc)
-        return {}
+        logger.warning("Failed to read user status: %s", exc)
+        raise StatusIntegrityError("User status file is unreadable.") from exc
 
 def _write_raw(st: Dict[str, Any], did: str) -> None:
     """
@@ -268,10 +278,23 @@ def load_user_status(device_id: Optional[str] = None) -> Dict[str, Any]:
 
     with _STATUS_LOCK:
         _cleanup_orphan_tmps()
-        st = _read_raw(did)
+        try:
+            st = _read_raw(did)
+        except StatusIntegrityError:
+            logger.error("User status integrity check failed; access is disabled until recovery.")
+            return {
+                "device_id": did, "plan": "free", "trial_active": False,
+                "bot_trial_active": False, "refresh_count": 0,
+                "status_integrity_error": True,
+            }
 
-        if st.get("device_id") != did:
-            st = {"device_id": did}
+        if st and st.get("device_id") != did:
+            logger.error("User status belongs to a different device; refusing reset.")
+            return {
+                "device_id": did, "plan": "free", "trial_active": False,
+                "bot_trial_active": False, "refresh_count": 0,
+                "status_integrity_error": True,
+            }
 
         before = str(st)
         st = _normalize(st, did)
@@ -292,7 +315,12 @@ def save_user_status(
 ) -> None:
     did = device_id or get_device_id()
     with _STATUS_LOCK:
+        # Never let a stale in-memory copy overwrite an existing damaged file.
+        existing = _read_raw(did)
+        if existing and existing.get("device_id") != did:
+            raise StatusIntegrityError("Existing user status belongs to another device.")
         st = _normalize(status, did)
+        st["last_system_time"] = time.time()
         _write_raw(st, did)
 
 def _save_raw(st: Dict[str, Any], did: str) -> None:
@@ -339,9 +367,14 @@ def consume_refresh(device_id: Optional[str] = None) -> bool:
     """
     did = device_id or get_device_id()
     with _STATUS_LOCK:
-        st = _read_raw(did)
-        if st.get("device_id") != did:
-            st = {"device_id": did}
+        try:
+            st = _read_raw(did)
+        except StatusIntegrityError:
+            logger.error("Refresh denied because user status failed integrity validation.")
+            return False
+        if st and st.get("device_id") != did:
+            logger.error("Refresh denied because user status belongs to another device.")
+            return False
         st = _normalize(st, did)
 
         if st.get("trial_active") or is_premium_active(status=st):
@@ -349,10 +382,12 @@ def consume_refresh(device_id: Optional[str] = None) -> bool:
 
         if st.get("refresh_count", 0) > 0:
             st["refresh_count"] -= 1
+            st["last_system_time"] = time.time()
             try:
                 _write_raw(st, did)
             except Exception:
-                pass
+                logger.error("Refresh denied because updated credit could not be persisted.")
+                return False
             return True
 
         return False
@@ -407,32 +442,13 @@ def activate_premium_plan(
     *,
     tx_hash: Optional[str] = None,
 ) -> None:
+    """Disabled compatibility entry point; local activation cannot prove payment."""
     if months not in VALID_PLAN_MONTHS:
         raise ValueError(
             f"Invalid plan duration: {months}. Must be one of {VALID_PLAN_MONTHS}."
         )
-
-    did = device_id or get_device_id()
-    with _STATUS_LOCK:
-        st = _read_raw(did)
-        if st.get("device_id") != did:
-            st = {"device_id": did}
-        st = _normalize(st, did)
-
-        expiry = (
-            datetime.now(timezone.utc) + timedelta(days=months * 30)
-        ).strftime("%Y-%m-%d")
-
-        st["plan"] = f"{months}months"
-        st["trial_active"] = False
-        st["trial_start"] = None
-        st["plan_expiry"] = expiry
-
-        _write_raw(st, did)
-
-    logger.info(
-        "Premium plan activated: %d months, expiry=%s, tx_hash=%s",
-        months, expiry, tx_hash,
+    raise PermissionError(
+        "Direct premium activation is disabled; use verify_usdt_transaction."
     )
 
 # ══════════════════════════════════════════════════════════════
@@ -523,7 +539,6 @@ def _validate_tx_response(
 
     try:
         expected = Decimal(str(expected_amount))
-        tolerance = Decimal(str(AMOUNT_TOLERANCE))
     except InvalidOperation:
         return False, "Configured plan amount is invalid."
 
@@ -539,12 +554,14 @@ def _validate_tx_response(
         except (TypeError, ValueError, InvalidOperation, OverflowError):
             continue
 
-        if expected - tolerance <= actual <= expected + tolerance:
+        # The sender pays network fees separately; the received TRC20 amount
+        # must match the advertised plan price exactly.
+        if actual == expected:
             return True, ""
 
     return False, (
-        f"No matching successful USDT transfer amount. Expected "
-        f"{expected_amount:.2f}±{AMOUNT_TOLERANCE:g} USDT."
+        f"No matching successful USDT transfer amount. Expected exactly "
+        f"{expected_amount:.2f} USDT."
     )
 
 def verify_usdt_transaction(
@@ -568,9 +585,12 @@ def verify_usdt_transaction(
 
     # بررسی Hash تکراری زیر Lock
     with _STATUS_LOCK:
-        st = _read_raw(did)
-        if st.get("device_id") != did:
-            st = {"device_id": did}
+        try:
+            st = _read_raw(did)
+        except StatusIntegrityError:
+            return False, "Saved user status is damaged or cannot be authenticated. Restore it before payment activation."
+        if st and st.get("device_id") != did:
+            return False, "Saved user status belongs to another device."
         st = _normalize(st, did)
 
         if tx_hash in st.get("used_tx_hashes", []):
@@ -601,9 +621,13 @@ def verify_usdt_transaction(
 
     # ثبت Hash و فعال‌سازی پلن زیر Lock
     with _STATUS_LOCK:
-        st = _read_raw(did)
-        if st.get("device_id") != did:
-            st = {"device_id": did}
+        try:
+            st = _read_raw(did)
+        except StatusIntegrityError:
+            return False, "Saved user status is damaged or cannot be authenticated. Restore it before payment activation."
+        if st and st.get("device_id") != did:
+            return False, "Saved user status belongs to another device."
+
         st = _normalize(st, did)
 
         # بررسی مجدد — ممکن است در فاصله درخواست شبکه تغییر کرده باشد
@@ -620,8 +644,13 @@ def verify_usdt_transaction(
         st["trial_active"] = False
         st["trial_start"] = None
         st["plan_expiry"] = expiry
+        st["last_system_time"] = time.time()
 
-        _write_raw(st, did)
+        try:
+            _write_raw(st, did)
+        except Exception:
+            logger.exception("Could not persist verified premium activation.")
+            return False, "Payment was verified, but subscription state could not be saved. Please retry."
 
     logger.info(
         "Premium activated: months=%d, expiry=%s, tx=%s",

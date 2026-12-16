@@ -160,8 +160,8 @@ PLAN_PRICE_MAP: Dict[int, float] = {
     12: float(YEARLY_PLAN_USDT),
 }
 
-# تلرانس مبلغ پرداختی (±USDT)
-AMOUNT_TOLERANCE: float = 1.0
+# TRC20 transfer amount must match the advertised plan price exactly.
+AMOUNT_TOLERANCE: float = 0.0
 
 # ══════════════════════════════════════════════════════════════
 # Trial & Refresh Limits

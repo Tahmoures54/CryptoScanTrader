@@ -196,3 +196,23 @@ def test_tronscan_client_still_supports_optional_api_key():
     assert client.auth_method == "api_key"
     assert client.auth_header == "TRON-PRO-API-KEY"
     assert client.api_key == "test-tronscan-key"
+
+
+def test_payment_verifier_rejects_underpayment_even_within_old_tolerance(monkeypatch):
+    tx_hash = "9" * 64
+    response = _response(tx_hash)
+    response["trc20TransferInfo"][0]["amount_str"] = "9500000"
+    monkeypatch.setattr(user_status, "_read_raw", lambda _did: {
+        "device_id": "premium-test-device", "used_tx_hashes": [],
+    })
+    writes = []
+    monkeypatch.setattr(user_status, "_write_raw", lambda status, _did: writes.append(status))
+
+    ok, error = user_status.verify_usdt_transaction(
+        tx_hash=tx_hash, months=1, fetch_func=lambda *_args: response,
+        device_id="premium-test-device",
+    )
+
+    assert not ok
+    assert "exactly 10.00 USDT" in error
+    assert writes == []
