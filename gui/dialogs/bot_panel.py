@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 from functools import lru_cache
-from tkinter import filedialog, messagebox, scrolledtext
+from tkinter import filedialog, messagebox, scrolledtext, simpledialog
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 import tkinter as tk
 from tkinter import ttk
@@ -575,6 +575,54 @@ class TradingBotPanel:
                 view.pack(fill="both", expand=True, padx=T.PAD_MD, pady=(0, T.PAD_MD))
                 view.insert("1.0", json.dumps(report, ensure_ascii=False, indent=2, default=str))
                 view.config(state="disabled")
+
+                actions = tk.Frame(window, bg=T.BG_APP)
+                actions.pack(fill="x", padx=T.PAD_MD, pady=(0, T.PAD_MD))
+
+                def record_review() -> None:
+                    operator = simpledialog.askstring(
+                        "Operator identity",
+                        "Enter your name or operator ID:",
+                        parent=window,
+                    )
+                    if not operator:
+                        return
+                    notes = simpledialog.askstring(
+                        "Recovery review notes",
+                        "Record what you checked directly on the exchange:",
+                        parent=window,
+                    )
+                    if not notes:
+                        return
+                    if not messagebox.askyesno(
+                        "Record review only",
+                        "This writes an audit record only. It will NOT clear recovery state "
+                        "or enable trading. Continue?",
+                        parent=window,
+                    ):
+                        return
+                    try:
+                        result = self.bot.record_recovery_review(operator, notes)
+                    except Exception as exc:
+                        messagebox.showerror("Could not record review", str(exc), parent=window)
+                        return
+                    messagebox.showinfo(
+                        "Review recorded",
+                        "The review was saved to the local audit log. Trading remains blocked.\n"
+                        + result["audit_file"],
+                        parent=window,
+                    )
+
+                tk.Button(
+                    actions,
+                    text="Record Operator Review (does not unlock trading)",
+                    command=record_review,
+                    bg=T.WARNING,
+                    fg=T.TEXT_PRIMARY,
+                    relief="flat",
+                    padx=12,
+                    pady=8,
+                ).pack(side="left")
 
             try:
                 self.dlg.after(0, finish)
