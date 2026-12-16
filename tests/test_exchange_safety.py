@@ -163,3 +163,24 @@ def test_binance_oco_refuses_production_mode():
 
     with pytest.raises(RuntimeError, match="explicitly enabled Testnet"):
         client.place_protective_oco("BTC/USDT", 0.01, 62000, 70000)
+
+
+def test_market_order_creation_is_not_retried_after_ambiguous_timeout():
+    exchange = SimpleNamespace(
+        amount_to_precision=Mock(return_value="0.01"),
+        createMarketBuyOrderRequiresPrice=False,
+        create_order=Mock(side_effect=TimeoutError("response lost")),
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(TimeoutError):
+        client.place_order(
+            symbol="BTC/USDT",
+            side="buy",
+            order_type="market",
+            quantity=0.01,
+            clientOrderId="cs-timeout-test",
+        )
+
+    exchange.create_order.assert_called_once()
