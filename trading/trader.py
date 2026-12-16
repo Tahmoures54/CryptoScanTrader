@@ -188,16 +188,14 @@ class TradingBot:
                 fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
             )
         else:
-            # Live exchange access is opt-in. Testnet remains available without
-            # this extra acknowledgement; real-money trading requires an explicit
-            # environment variable set by the operator.
-            if not bool(getattr(self.config, "testnet", False)) and os.environ.get(
-                "CRYPTOSCANNER_ALLOW_LIVE_TRADING"
-            ) != "1":
+            # Real-money execution is intentionally blocked until durable
+            # position recovery, exchange-native protective orders, and startup
+            # reconciliation are implemented and covered by integration tests.
+            if not bool(getattr(self.config, "testnet", False)):
                 raise RuntimeError(
-                    "Live trading is disabled by default. Set "
-                    "CRYPTOSCANNER_ALLOW_LIVE_TRADING=1 only after reviewing "
-                    "exchange permissions, balances, and risk settings."
+                    "Live trading is disabled: durable position recovery, "
+                    "exchange-side stop protection, and exchange reconciliation "
+                    "are not yet implemented. Use the simulator or exchange testnet."
                 )
             from .exchange_ccxt import CCXTClient
             self.exchange = CCXTClient(
