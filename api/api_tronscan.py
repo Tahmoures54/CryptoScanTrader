@@ -14,6 +14,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from api.api_base import ApiBaseClient
+from core.config import TRONSCAN_API_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -27,15 +28,22 @@ class TronscanClient(ApiBaseClient):
         برای تأیید تراکنش USDT از core.user_status استفاده کنید.
     """
 
-    BASE_URL = "https://apilist.tronscan.org/api"
+    BASE_URL = "https://apilist.tronscanapi.com/api"
 
     def __init__(self, api_key: Optional[str] = None):
+        resolved_api_key = (api_key or TRONSCAN_API_KEY or "").strip()
         super().__init__(
-            api_key=api_key,
-            auth_method="none",
+            api_key=resolved_api_key or None,
+            auth_method="api_key" if resolved_api_key else "none",
+            auth_header="TRON-PRO-API-KEY",
             timeout=15.0,
             max_retries=3,
         )
+        if not resolved_api_key:
+            logger.warning(
+                "TRONSCAN_API_KEY is not configured. Mainnet requests may be "
+                "strictly rate-limited or rejected by TronScan."
+            )
 
     def get_transaction(self, tx_hash: str) -> Optional[Dict[str, Any]]:
         """
