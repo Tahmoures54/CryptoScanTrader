@@ -55,6 +55,7 @@ from gui.dialogs.bot_panel import TradingBotPanel
 from learning.learner import TradeLearner
 from learning.analyzer import FailureAnalyzer
 from learning.dashboard import LearningDashboard
+from learning.opportunity_learning import OpportunityLearning
 
 from signal_tracker import SignalTracker
 
@@ -139,6 +140,7 @@ class CryptoScannerApp:
         self.learner       = TradeLearner()
         self.analyzer      = FailureAnalyzer(self.learner)
         self.signal_tracker = SignalTracker(learner=self.learner)
+        self.opportunity_learning = OpportunityLearning()
 
         self.cg_client = CoinGeckoClient()
         self.tron_client = TronscanClient()
@@ -659,14 +661,25 @@ class CryptoScannerApp:
 
             def track_signals_worker(signal_list):
                 try:
+                    # Log every directional signal, even when paper trading is disabled,
+                    # blocked by risk/capital limits, or never confirmed.
+                    observed = self.opportunity_learning.observe_market(signal_list)
+                    if observed.get("new_signals") or observed.get("closed"):
+                        logger.info("ML opportunity journal: %s", observed)
                     res = self.signal_tracker.process_new_signals(signal_list)
+                    # This source is SignalTracker's paper journal only. Live exchange
+                    # trade history is deliberately never passed to OpportunityLearning.
+                    paper_trades = self.signal_tracker.get_enriched_trades(current_data=signal_list)
+                    synced = self.opportunity_learning.sync_paper_trades(paper_trades)
+                    if synced.get("labeled") or synced.get("linked"):
+                        logger.info("ML paper-trade sync: %s", synced)
                     if isinstance(res, dict):
                         opened = res.get("opened", 0)
                         closed = res.get("closed", 0)
                         if opened > 0 or closed > 0:
                             logger.info("📊 PAPER TRADING: Opened %d new trades, Closed %d trades.", opened, closed)
                 except Exception as e:
-                    logger.error("❌ PAPER TRADING ERROR: %s", e)
+                    logger.error("❌ PAPER/OPPORTUNITY LEARNING ERROR: %s", e, exc_info=True)
 
             threading.Thread(target=track_signals_worker, args=(self.latest_signals,), daemon=True, name="paper-trade-worker").start()
         else:
@@ -944,7 +957,7 @@ class CryptoScannerApp:
     def open_user_guide(self): webbrowser.open(f"file://{resource_path('UserGuide.html')}")
     def open_note_window(self): NoteWindow(self.root, self)
     def open_settings(self): SettingsWindow(self.root, self)
-    def open_learning_dashboard(self): LearningDashboard(self.root, self.learner)
+    def open_learning_dashboard(self): LearningDashboard(self.root, self.learner, self.opportunity_learning)
     def open_premium_window(self): PremiumWindow(self.root, self)
     def open_bot_panel(self):
         if self._has_bot_access(): TradingBotPanel(self.root, self)
