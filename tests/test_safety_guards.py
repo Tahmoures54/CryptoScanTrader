@@ -289,3 +289,109 @@ def test_operator_recovery_review_requires_identity_and_notes(tmp_path):
 
     with pytest.raises(ValueError, match="identity and review notes"):
         bot.record_recovery_review("", "Reviewed")
+
+
+
+def test_binance_entry_requires_confirmed_and_persisted_oco_protection(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.place_protective_oco.return_value = {
+        "order_list_id": "98765",
+        "client_order_id": "cs-oco-test",
+        "status": "EXECUTING",
+    }
+    position = {
+        "quantity": 0.02,
+        "stop_loss": 62000.0,
+        "take_profit": 70000.0,
+    }
+
+    bot._install_exchange_protection("BTC/USDT", position)
+
+    assert position["protection_status"] == "active"
+    assert position["protection_order_list_id"] == "98765"
+    assert bot.pending_orders == {}
+    assert bot.recovery_required is False
+    persisted = json.loads(bot.state_file.read_text(encoding="utf-8"))
+    assert persisted["pending_orders"] == {}
+
+
+def test_binance_entry_blocks_trading_when_oco_submission_is_ambiguous(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.place_protective_oco.side_effect = TimeoutError("response lost")
+    position = {
+        "quantity": 0.02,
+        "stop_loss": 62000.0,
+        "take_profit": 70000.0,
+    }
+
+    with pytest.raises(TimeoutError):
+        bot._install_exchange_protection("BTC/USDT", position)
+
+    assert bot.recovery_required is True
+    assert position["protection_status"] == "unknown"
+    assert any(
+        item["status"] == "protection_submission_unknown"
+        for item in bot.pending_orders.values()
+    )
+
+
+def test_binance_manual_close_cancels_oco_before_market_sell(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-1",
+        "status": "closed",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }
+    bot.exchange.get_balance.return_value = 100.0
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+            "trade_id": "trade-1",
+        }
+    }
+    bot.learning_enabled = False
+    bot.learner = None
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    bot.exchange.cancel_protective_oco.assert_called_once_with("BTC/USDT", "98765")
+    bot.exchange.place_order.assert_called_once()
+    assert "BTC/USDT" not in bot.positions
+
+
+def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.side_effect = TimeoutError("cancel response lost")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+
+    bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.recovery_required is True
+    bot.exchange.place_order.assert_not_called()
+    assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
