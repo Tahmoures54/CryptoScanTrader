@@ -121,11 +121,16 @@ def _price_structure(frame: pd.DataFrame, pivot_window: int, max_levels: int) ->
             low[i] < left_l.min() or low[i] < right_l.min()
         ):
             confirmed_lows.append((i, float(low[i])))
-    resistance = sorted({p for _, p in confirmed_highs if p > close})[:max_levels]
-    support = sorted({p for _, p in confirmed_lows if p < close}, reverse=True)[:max_levels]
+    all_resistance = sorted({p for _, p in confirmed_highs})
+    all_support = sorted({p for _, p in confirmed_lows}, reverse=True)
+    resistance = [p for p in all_resistance if p > close][:max_levels]
+    support = [p for p in all_support if p < close][:max_levels]
     last_resistance = resistance[0] if resistance else None
     last_support = support[0] if support else None
     prev_close = float(frame["close"].iloc[-2]) if len(frame) > 1 else close
+    crossed_highs = [p for p in all_resistance if prev_close <= p < close]
+    crossed_lows = [p for p in all_support if prev_close >= p > close]
+    breakout_level = crossed_highs[-1] if crossed_highs else crossed_lows[-1] if crossed_lows else None
     volume = frame["volume"]
     vol_ma = volume.rolling(20, min_periods=20).mean()
     rel_vol = (
@@ -133,8 +138,8 @@ def _price_structure(frame: pd.DataFrame, pivot_window: int, max_levels: int) ->
         if pd.notna(vol_ma.iloc[-1]) and float(vol_ma.iloc[-1]) > 0
         else None
     )
-    breakout_up = bool(last_resistance is not None and prev_close <= last_resistance < close)
-    breakout_down = bool(last_support is not None and prev_close >= last_support > close)
+    breakout_up = bool(crossed_highs)
+    breakout_down = bool(crossed_lows)
     return {
         "last_close": close,
         "confirmed_swing_highs": [p for _, p in confirmed_highs[-max_levels:]],
@@ -148,6 +153,7 @@ def _price_structure(frame: pd.DataFrame, pivot_window: int, max_levels: int) ->
         "breakout_down_candidate": breakout_down,
         "breakout_volume_confirmed": bool(rel_vol is not None and rel_vol >= 1.2),
         "breakout_status": "up_candidate" if breakout_up else "down_candidate" if breakout_down else "none",
+        "breakout_level": breakout_level,
         "note": "Swing points are confirmed only after right-side candles close. Breakout is a candidate, not an execution signal.",
     }
 
