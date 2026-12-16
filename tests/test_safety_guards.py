@@ -404,3 +404,104 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     assert bot.recovery_required is True
     bot.exchange.place_order.assert_not_called()
     assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
+
+
+
+def test_manual_close_pnl_uses_actual_entry_and_exit_commissions(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="simulator", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-1",
+        "status": "closed",
+        "executed_qty": 1.0,
+        "executed_price": 110.0,
+        "fee": {"cost": 0.11, "currency": "USDT"},
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 1.0,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.10,
+            "stop_loss": 98.0,
+            "take_profit": 110.0,
+            "trade_id": "trade-fees",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.total_pnl == pytest.approx(22.29)
+    assert "BTC/USDT" not in bot.positions
+    assert bot.recovery_required is False
+
+
+def test_partial_close_allocates_actual_entry_fee_to_closed_quantity(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="simulator", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-partial",
+        "status": "closed",
+        "executed_qty": 0.4,
+        "executed_price": 110.0,
+        "fee": {"cost": 0.044, "currency": "USDT"},
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 1.0,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.10,
+            "stop_loss": 98.0,
+            "take_profit": 110.0,
+            "trade_id": "trade-partial-fees",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.total_pnl == pytest.approx(16.416)
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.6)
+    assert bot.positions["BTC/USDT"]["entry_fee_quote"] == pytest.approx(0.06)
+    assert bot.recovery_required is True
+
+
+def test_missing_actual_commission_blocks_pnl_estimation(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="simulator", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-no-fee",
+        "status": "closed",
+        "executed_qty": 1.0,
+        "executed_price": 110.0,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 1.0,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.10,
+            "stop_loss": 98.0,
+            "take_profit": 110.0,
+            "trade_id": "trade-no-fee",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.total_pnl == 12.5
+    assert bot.recovery_required is True
+    assert "BTC/USDT" not in bot.positions
+    assert any(
+        item["status"] == "fee_reconciliation_required"
+        for item in bot.pending_orders.values()
+    )
