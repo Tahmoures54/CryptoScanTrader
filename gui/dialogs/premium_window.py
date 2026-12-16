@@ -19,7 +19,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from api.api_tronscan import TronscanClient
-from core.config import WALLET_ADDRESS, TRIAL_DAYS, DAILY_FREE_REFRESH_LIMIT
+from core.config import (WALLET_ADDRESS, DAILY_FREE_REFRESH_LIMIT, PLAN_PRICE_MAP, AMOUNT_TOLERANCE)
 from core.user_status import (
     verify_usdt_transaction,
     load_user_status,
@@ -64,9 +64,9 @@ def _pad(a, b=None):
 # ══════════════════════════════════════════════════════════════
 
 _PLANS: List[Tuple[str, int, float, str]] = [
-    ("1 Month  — 39 USDT",              1,  39.0, ""),
-    ("3 Months — 99 USDT  (15% off)",   3,  99.0, "🔥 Popular"),
-    ("12 Months — 299 USDT (36% off)", 12, 299.0, "⭐ Best Value"),
+    (f"1 Month — {PLAN_PRICE_MAP[1]:.0f} USDT", 1, PLAN_PRICE_MAP[1], ""),
+    (f"3 Months — {PLAN_PRICE_MAP[3]:.0f} USDT", 3, PLAN_PRICE_MAP[3], "Popular"),
+    (f"12 Months — {PLAN_PRICE_MAP[12]:.0f} USDT", 12, PLAN_PRICE_MAP[12], "Best value"),
 ]
 
 _PLAN_MAP: Dict[str, Tuple[int, float]] = {
@@ -113,15 +113,10 @@ _TESTIMONIALS: List[Tuple[str, str, str]] = [
 
 # ── Features (unchanged) ─────────────────────────────────────
 _FEATURES: List[str] = [
-    "✅  Unlimited market scans",
-    "✅  500+ coins simultaneously",
-    "✅  AI Win Rate predictions",
-    "✅  Trading Bot — unlimited",
-    "✅  Auto-Trade mode",
-    "✅  Full historical backtesting",
-    "✅  AI-filtered signals",
-    "✅  Priority WhatsApp support",
-    "✅  Early access to v7.0",
+    "Market scanning and signal analysis",
+    "Additional coin coverage and indicators",
+    "Backtesting and AI-assisted trade learning",
+    "Premium trading-bot and automation features",
 ]
 
 # ── ROI Rows (UPDATED with new pricing) ──────────────────────
@@ -179,32 +174,52 @@ class PremiumWindow(BaseDialog):
             min_size=(600, 780),
         )
 
-        self.tron_client  = TronscanClient()
-        self._qr_photo:   Optional[ImageTk.PhotoImage] = None
-        self._verifying   = False
-        self._plan_var    = tk.StringVar(value=_PLANS[1][0])  # default 3 months
+        self.tron_client = TronscanClient()
+        self._qr_photo: Optional[ImageTk.PhotoImage] = None
+        self._verifying = False
+        self._plan_var = tk.StringVar(value=_PLANS[1][0])
 
-        self._nb = ttk.Notebook(self.body)
-        self._nb.pack(fill="both", expand=True)
+        # One page, one sequence: status -> plan -> payment -> verification.
+        canvas = tk.Canvas(self.body, bg=T.BG_APP, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(self.body, orient="vertical", command=canvas.yview)
+        content = tk.Frame(canvas, bg=T.BG_APP)
+        content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=content, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.bind("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
 
-        self._tab_upgrade = tk.Frame(self._nb, bg=T.BG_APP)
-        self._tab_compare = tk.Frame(self._nb, bg=T.BG_APP)
-        self._tab_payment = tk.Frame(self._nb, bg=T.BG_APP)
+        tk.Label(
+            content, text="Choose a Premium plan",
+            font=T.font(size=T.FONT_LG, weight="bold"),
+            bg=T.BG_APP, fg=T.TEXT_PRIMARY,
+        ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(T.PAD_MD, 2))
+        tk.Label(
+            content,
+            text="Select a duration, send USDT on TRON (TRC20), then submit the transaction hash.",
+            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_SECONDARY,
+            wraplength=620, justify="left",
+        ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
 
-        self._nb.add(self._tab_upgrade, text="  🚀 Why Upgrade?  ")
-        self._nb.add(self._tab_compare, text="  📊 Compare Plans  ")
-        self._nb.add(self._tab_payment, text="  💳 Pay & Activate  ")
+        self._build_status_banner(content)
+        self._build_features_section(content)
+        self._build_plan_section(content)
+        self._build_wallet_section(content)
+        self._build_steps_section(content)
+        self._build_tx_section(content)
 
-        self._build_upgrade_tab()
-        self._build_compare_tab()
-        self._build_payment_tab()
+        tk.Label(
+            content,
+            text="Premium activation is stored locally for this device. Keep your transaction hash until activation is confirmed.",
+            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
+            wraplength=620, justify="left",
+        ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
 
         self._add_separator()
         self._build_footer_buttons()
-
         self._plan_var.trace_add("write", lambda *_: self._update_price())
         self._update_price()
-
     @property
     def _win(self) -> tk.Widget:
         for attr in ("dlg", "window", "root"):
@@ -238,38 +253,45 @@ class PremiumWindow(BaseDialog):
         canvas.pack(side="left", fill="both", expand=True)
 
         self._build_status_banner(scroll_frame)
-        self._build_urgency_banner(scroll_frame)
         self._build_features_section(scroll_frame)
-        self._build_roi_section(scroll_frame)
-        self._build_testimonials(scroll_frame)
-        self._build_upgrade_cta(scroll_frame)
 
     def _build_status_banner(self, parent: tk.Widget) -> None:
         summary = _get_user_summary(self.app)
-
         if summary.get("is_premium"):
-            days  = summary.get("plan_days_left", 0)
-            plan  = summary.get("plan", "Premium")
-            text  = f"✅  Current Plan: {plan.upper()}  |  {days} days remaining"
+            days = summary.get("plan_days_left")
+            plan = summary.get("plan", "Premium")
+            text = f"Premium active: {plan.upper()}"
+            if days is not None:
+                text += f" · {days} day(s) remaining"
             color, bg = T.SUCCESS_DARK, T.SUCCESS_BG
-        elif summary.get("trial_active"):
-            days  = summary.get("trial_days_left", 0)
-            text  = f"🎁  Trial Active: {days} day(s) remaining — Don't lose access!"
-            color, bg = T.INFO_DARK, T.INFO_BG
         else:
-            used  = summary.get("refresh_count", 0)
-            text  = f"🆓  Free Plan: {used}/{DAILY_FREE_REFRESH_LIMIT} scans used today"
+            used = summary.get("refresh_count", 0)
+            text = f"Free access · {used}/{DAILY_FREE_REFRESH_LIMIT} daily scans used"
             color, bg = T.TEXT_SECONDARY, T.BG_PANEL
 
         bar = tk.Frame(parent, bg=bg, pady=_px(T.PAD_SM))
-        bar.pack(fill="x", pady=_pad(0, T.PAD_SM))
-
+        bar.pack(fill="x", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_SM))
         tk.Label(
-            bar,
-            text=text,
-            font=T.font(size=T.FONT_SM, weight="bold"),
+            bar, text=text, font=T.font(size=T.FONT_SM, weight="bold"),
             bg=bg, fg=color,
         ).pack(padx=_px(T.PAD_XL))
+
+        # Scanner and bot trials are separate entitlements.
+        trial_lines = []
+        if summary.get("trial_active"):
+            trial_lines.append(
+                f"Scanner trial: {summary.get('trial_days_left', '—')} day(s) remaining"
+            )
+        if summary.get("bot_trial_active"):
+            trial_lines.append(
+                f"Trading bot trial: {summary.get('bot_trial_days_left', '—')} day(s) remaining"
+            )
+        if trial_lines:
+            tk.Label(
+                parent, text="   ·   ".join(trial_lines),
+                font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.INFO_DARK,
+                wraplength=600, justify="left",
+            ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
 
     def _build_urgency_banner(self, parent: tk.Widget) -> None:
         summary = _get_user_summary(self.app)
@@ -563,7 +585,7 @@ class PremiumWindow(BaseDialog):
                 per_month = price / months
                 tk.Label(
                     card,
-                    text=f"${per_month:.2f}/mo",
+                    text=f"{per_month:.2f} USDT / month",
                     font=T.font(size=T.FONT_XS),
                     bg=card_bg, fg=T.SUCCESS_DARK,
                 ).pack()
@@ -581,7 +603,6 @@ class PremiumWindow(BaseDialog):
 
     def _select_plan_and_go(self, label: str) -> None:
         self._plan_var.set(label)
-        self._nb.select(2)
 
     # ══════════════════════════════════════════════════════════
     # TAB 3 — Pay & Activate
@@ -781,9 +802,10 @@ class PremiumWindow(BaseDialog):
         tk.Label(
             info,
             text=(
-                "⚠  TRC20 network only\n"
-                "⚠  Send exact amount (±1 USDT tolerance)\n"
-                "⚠  Transaction must be within 48 hours"
+                "IMPORTANT: TRON / TRC20 network only.\n"
+                "ERC20, BEP20 and all other networks are NOT supported.\n"
+                f"Send the selected amount (verification tolerance: ±{AMOUNT_TOLERANCE:g} USDT).\n"
+                "Submit a confirmed transaction made within the last 48 hours."
             ),
             font=T.font(size=T.FONT_XS),
             bg=T.BG_PANEL, fg=T.WARNING_DARK,
@@ -881,7 +903,7 @@ class PremiumWindow(BaseDialog):
     def _update_price(self) -> None:
         months, price = _PLAN_MAP.get(self._plan_var.get(), (0, 0.0))
         if months and hasattr(self, "_price_lbl"):
-            self._price_lbl.config(text=f"💰  Total: {price:.1f} USDT  (TRC20)")
+            self._price_lbl.config(text=f"Amount to send: {price:.0f} USDT on TRON (TRC20)")
 
     def _build_footer_buttons(self) -> None:
         action = tk.Frame(self.footer, bg=T.BG_APP)
@@ -897,8 +919,12 @@ class PremiumWindow(BaseDialog):
                                      command=self._verify_and_activate)
         self._verify_btn.pack(side="top", fill="x")
 
-        tk.Label(action, text="🔒  Privacy-first: No email, no account, no KYC. Instant on-chain activation.",
-                 font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED).pack(pady=_pad(T.PAD_XS, 0))
+        tk.Label(
+            action,
+            text="Activation is completed only after the transaction is verified on TronScan.",
+            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
+            wraplength=620, justify="center",
+        ).pack(pady=_pad(T.PAD_XS, 0))
 
         self._progress = ttk.Progressbar(action, mode="indeterminate", length=300)
 
@@ -930,7 +956,14 @@ class PremiumWindow(BaseDialog):
 
     def _verify_worker(self, tx_hash: str, months: int, device_id: Optional[str]) -> None:
         try:
-            ok, error_msg = verify_usdt_transaction(tx_hash=tx_hash, months=months, device_id=device_id)
+            ok, error_msg = verify_usdt_transaction(
+                tx_hash=tx_hash,
+                months=months,
+                fetch_func=lambda url, params, headers: self.tron_client._request(
+                    url, params=params, headers=headers
+                ),
+                device_id=device_id,
+            )
             if not ok:
                 self._safe_ui_call_from_thread(
                     lambda: self.show_error("Verification Failed",
@@ -939,7 +972,8 @@ class PremiumWindow(BaseDialog):
                                             "• Hash is correct\n"
                                             "• You sent to the correct wallet\n"
                                             "• Amount matches the selected plan\n"
-                                            "• Transaction is less than 48 hours old")
+                                            "• Network is TRON / TRC20\n"
+                                            "• Transaction is confirmed and less than 48 hours old")
                 )
                 return
             try:
@@ -959,8 +993,7 @@ class PremiumWindow(BaseDialog):
                 self.show_info("✅  Activated!",
                                f"🎉  {months}-month Premium plan is now active!\n\n"
                                f"Expires: {expiry}\n\n"
-                               "You now have unlimited access to all features.\n"
-                               "Welcome to the elite. Trade with precision.")
+                               "Premium access is now active on this device.")
                 self.close()
             self._safe_ui_call_from_thread(_show_success)
         except Exception as exc:
