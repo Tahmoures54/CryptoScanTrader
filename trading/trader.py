@@ -1186,23 +1186,54 @@ class TradingBot:
             return
 
         qty = executed_qty
-        # Calculate realized PnL only from the quantity the exchange confirms.
-        entry_fee = float(pos["entry_price"]) * qty * fee_rate
-        exit_fee = exit_price * qty * fee_rate
+        # Realized PnL must use exchange-reported commissions, never a fee-rate estimate.
+        original_qty = float(pos["quantity"])
+        entry_fee_total = pos.get("entry_fee_quote")
+        exit_fee = self._fee_in_quote(
+            order, symbol, exit_price, self.config.quote_currency
+        )
         gross_pnl = (
             (exit_price - pos["entry_price"]) * qty
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) * qty
         )
-        net_pnl = gross_pnl - entry_fee - exit_fee
+        fully_closed = executed_qty + 1e-12 >= original_qty
+        if entry_fee_total is None or exit_fee is None:
+            self.recovery_required = True
+            if not fully_closed:
+                pos["quantity"] = original_qty - executed_qty
+                if entry_fee_total is not None:
+                    pos["entry_fee_quote"] = float(entry_fee_total) * (
+                        pos["quantity"] / original_qty
+                    )
+            else:
+                with self.lock:
+                    self.positions.pop(symbol, None)
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "fee_reconciliation_required"
+                self.pending_orders[intent_key]["fee_reconciliation"] = {
+                    "entry_fee_quote": entry_fee_total,
+                    "exit_fee": order.get("fee"),
+                    "executed_qty": executed_qty,
+                    "executed_price": exit_price,
+                    "gross_pnl": gross_pnl,
+                }
+            self._persist_state()
+            logger.critical(
+                "Actual commission is unavailable for %s; realized PnL was not estimated and trading is locked.",
+                symbol,
+            )
+            return
+        entry_fee = float(entry_fee_total) * (executed_qty / original_qty)
+        net_pnl = gross_pnl - entry_fee - float(exit_fee)
         pnl_pct = (
             (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
         )
-        fully_closed = executed_qty + 1e-12 >= float(pos["quantity"])
         if not fully_closed:
-            pos["quantity"] = float(pos["quantity"]) - executed_qty
+            pos["quantity"] = original_qty - executed_qty
+            pos["entry_fee_quote"] = float(entry_fee_total) - entry_fee
             pos["close_order_uncertain"] = {
                 "order_id": order.get("order_id"),
                 "status": order.get("status"),
