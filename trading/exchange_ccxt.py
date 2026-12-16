@@ -442,6 +442,13 @@ class CCXTClient(ExchangeBase):
         formatted = self.resolve_symbol(symbol)
         side_l = (side or "").lower().strip()
         type_l = (order_type or "").lower().strip()
+        normalized_type = "".join(ch for ch in type_l if ch.isalnum())
+        if "stop" in normalized_type or "takeprofit" in normalized_type:
+            raise NotImplementedError(
+                f"Native protective order type '{order_type}' is not enabled for "
+                f"{self.exchange_id}. Use an exchange-specific, testnet-verified "
+                "adapter; generic stopPrice/triggerPrice parameters are unsafe."
+            )
 
         params: Dict[str, Any] = kwargs.copy()
         if stop_price is not None:
