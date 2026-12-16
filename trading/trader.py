@@ -231,9 +231,11 @@ class TradingBot:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, self.state_file)
+            return True
         except (OSError, TypeError, ValueError) as exc:
             self.recovery_required = True
             logger.critical("Could not persist trading state safely: %s", exc)
+            return False
 
     def _load_persistent_state(self) -> None:
         if not self.state_file.exists():
@@ -274,6 +276,8 @@ class TradingBot:
         self, symbol: str, side: str, quantity: float, intent: str
     ):
         """Persist an idempotent order intent before sending any exchange request."""
+        if self.recovery_required:
+            raise RuntimeError("Trading is blocked pending exchange reconciliation.")
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
         self.pending_orders[intent_key] = {
@@ -284,8 +288,8 @@ class TradingBot:
             "status": "submitting",
             "created_at": datetime.now().isoformat(),
         }
-        self._persist_state()
-        if self.recovery_required:
+        persisted = self._persist_state()
+        if not persisted:
             self.pending_orders[intent_key]["status"] = "intent_persistence_failed"
             raise RuntimeError(
                 "Could not durably persist the order intent; no exchange request was sent."
@@ -338,8 +342,8 @@ class TradingBot:
         }
         position["protection_status"] = "submitting"
         position["protection_client_order_id"] = client_id
-        self._persist_state()
-        if self.recovery_required:
+        persisted = self._persist_state()
+        if not persisted:
             self.pending_orders[intent_key]["status"] = "protection_intent_persistence_failed"
             raise RuntimeError("Could not durably persist the OCO intent; no exchange request was sent.")
         try:
@@ -1141,6 +1145,10 @@ class TradingBot:
         qty = filled_qty
         current_price = fill_price
 
+        # Anchor protective levels to the actual fill, not the earlier signal
+        # or confirmation quote.
+        sl = calculate_stop_loss(current_price, self.config.stop_loss_percent, "long")
+        tp = calculate_take_profit(current_price, self.config.take_profit_percent, "long")
         trade_id = str(uuid.uuid4())
         with self.lock:
             if not self.recovery_required:
@@ -1163,13 +1171,15 @@ class TradingBot:
 
         # A fully filled Binance Spot entry is not considered operational until
         # its exchange-native OCO protection is confirmed and persisted.
-        if not self.recovery_required:
-            try:
-                self._install_exchange_protection(
-                    order["symbol"], self.positions[order["symbol"]]
-                )
-            except Exception as exc:
-                logger.critical("Position %s remains under recovery lock: %s", order["symbol"], exc)
+        # Even when a partial fill has raised the recovery lock, protect the
+        # confirmed exchange exposure before returning. The lock still blocks
+        # every new entry until an operator reconciles the remainder.
+        try:
+            self._install_exchange_protection(
+                order["symbol"], self.positions[order["symbol"]]
+            )
+        except Exception as exc:
+            logger.critical("Position %s remains under recovery lock: %s", order["symbol"], exc)
 
         log_trade(
             {
@@ -1476,6 +1486,10 @@ class TradingBot:
             if intent_key in self.pending_orders:
                 self.pending_orders[intent_key]["status"] = "partial_fill_review"
             logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
+        # Recalculate SL/TP from the exchange-confirmed fill price so that
+        # the native OCO levels are aligned with the actual entry.
+        sl = calculate_stop_loss(executed_price, self.config.stop_loss_percent, side)
+        tp = calculate_take_profit(executed_price, self.config.take_profit_percent, side)
         trade_id       = str(uuid.uuid4())
 
         with self.lock:
@@ -1496,6 +1510,14 @@ class TradingBot:
                 ),
             }
             self._persist_state()
+
+        # Direct and confirmation-based entries must use the same protection
+        # path. A partial fill is protected at its confirmed quantity while the
+        # recovery lock remains active.
+        try:
+            self._install_exchange_protection(symbol, self.positions[symbol])
+        except Exception as exc:
+            logger.critical("Position %s remains under recovery lock: %s", symbol, exc)
 
         log_trade(
             {
