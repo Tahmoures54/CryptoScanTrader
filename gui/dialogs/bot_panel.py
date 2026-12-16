@@ -1143,6 +1143,51 @@ class BotSettingsWindow(BaseDialog):
             padx=T.PAD_MD, pady=T.PAD_MD,
         )
         sf.pack(fill="x")
+        tk.Label(
+            sf, text="Signal strategy:",
+            font=T.font(size=T.FONT_SM),
+            bg=T.BG_APP, fg=T.TEXT_SECONDARY,
+        ).pack(anchor="w", pady=(0, T.PAD_XS))
+        self._strategy_labels = {
+            "advanced": "Original Strategy (Advanced)",
+            "composite": "Composite Strategy",
+            "basic": "Basic Signals",
+            "momentum": "Momentum",
+            "mean_reversion": "Mean Reversion",
+            "trend_pullback": "Trend Pullback",
+            "breakout": "Breakout",
+            "indicator_rsi": "RSI Re-entry",
+            "indicator_macd": "MACD Crossover",
+            "indicator_bollinger": "Bollinger Band Re-entry",
+            "indicator_combo": "Indicator Confluence (2 of 3)",
+        }
+        current_strategy = getattr(self.config, "strategy", "advanced")
+        self._strategy_var = tk.StringVar(
+            value=self._strategy_labels.get(
+                current_strategy, self._strategy_labels["advanced"]
+            )
+        )
+        self._strategy_cb = ttk.Combobox(
+            sf,
+            textvariable=self._strategy_var,
+            values=list(self._strategy_labels.values()),
+            state="readonly",
+            width=34,
+        )
+        self._strategy_cb.pack(anchor="w", fill="x")
+        tk.Label(
+            sf,
+            text=(
+                "Advanced is the existing default. Indicator strategies use "
+                "RSI re-entry, MACD crossovers, Bollinger re-entry, or a "
+                "two-of-three confirmation. All orders still pass through "
+                "the shared risk controls."
+            ),
+            justify="left", wraplength=540,
+            font=T.font(size=T.FONT_XS),
+            bg=T.BG_APP, fg=T.TEXT_MUTED,
+        ).pack(anchor="w", pady=(T.PAD_XS, T.PAD_MD))
+
         self._use_ai_var = tk.BooleanVar(value=getattr(self.config, "use_ai", False))
         tk.Checkbutton(
             sf, text="Use AI-enhanced signals",
@@ -1191,6 +1236,11 @@ class BotSettingsWindow(BaseDialog):
             raw = var.get()
             setattr(self.config, key, int(raw) if key == "max_positions" else float(raw))
 
+        selected_label = self._strategy_var.get().strip()
+        self.config.strategy = next(
+            (key for key, label in self._strategy_labels.items() if label == selected_label),
+            "advanced",
+        )
         self.config.use_ai              = self._use_ai_var.get()
         self.config.min_signal_strength = self._strength_var.get()
 
@@ -1217,6 +1267,10 @@ class BotSettingsWindow(BaseDialog):
                 return
 
         self.panel._save_cfg()
+        # The panel may be attached to a bot created before this settings dialog.
+        # Keep its in-memory configuration synchronized with the persisted choice.
+        if self.panel.bot is not None:
+            self.panel.bot.config = self.config
         messagebox.showinfo("Saved", "Bot configuration saved successfully.", parent=self)
 
         exchange = self.config.exchange.lower()

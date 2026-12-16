@@ -133,6 +133,8 @@ class BotConfig:
     stoch_k:      int   = 14
     stoch_d:      int   = 3
     adx_period:   int   = 14
+    # Optional overrides for the shared indicator calculation pipeline.
+    indicator_config: Dict[str, Any] = field(default_factory=dict)
 
     # Automation
     check_interval_seconds: int  = 60

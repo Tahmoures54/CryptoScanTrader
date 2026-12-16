@@ -1655,6 +1655,12 @@ strategy_registry.register("trend_pullback_strategy",  trend_pullback_strategy, 
 strategy_registry.register("breakout_strategy",        breakout_strategy,        "breakout")
 strategy_registry.register("composite_strategy",       composite_strategy,       "composite")
 
+# Optional, rule-based indicator strategies share the same signal contract.
+from analysis.indicator_strategies import INDICATOR_STRATEGIES
+
+for _indicator_name, _indicator_fn in INDICATOR_STRATEGIES.items():
+    strategy_registry.register(_indicator_name, _indicator_fn)
+
 STRATEGY_REGISTRY: Dict[str, Callable] = {
     name: strategy_registry.get(name) for name in strategy_registry.list_all()
 }

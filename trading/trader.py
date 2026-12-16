@@ -1271,6 +1271,21 @@ class TradingBot:
                 df = pd.DataFrame(klines)
 
                 # ── غنی‌سازی داده: اندیکاتور + سیگنال + ریسک ─────
+                indicator_cfg = {
+                    "rsi_period": self.config.rsi_period,
+                    "macd_fast": self.config.macd_fast,
+                    "macd_slow": self.config.macd_slow,
+                    "macd_signal": self.config.macd_signal,
+                    "bb_period": self.config.bb_period,
+                    "bb_std": self.config.bb_std,
+                    "stoch_k": self.config.stoch_k,
+                    "stoch_d": self.config.stoch_d,
+                    "adx_period": self.config.adx_period,
+                }
+                indicator_cfg.update(
+                    getattr(self.config, "indicator_config", {}) or {}
+                )
+
                 enriched_df = enrich_market_data(
                     df,
                     calculate_signals = True,
@@ -1281,6 +1296,7 @@ class TradingBot:
                     ),
                     timeframe         = self.config.candle_interval,
                     symbol            = raw_symbol,
+                    cfg               = indicator_cfg,
                 )
                 if enriched_df.empty:
                     continue
