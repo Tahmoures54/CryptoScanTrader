@@ -382,13 +382,17 @@ class OpportunityLearning:
             """).fetchone()
         data = {key: int(row[key] or 0) for key in row.keys()}
         data["training_samples"] = data["wins"] + data["losses"]
-        data["last_trained_at"] = (self._model_payload() or {}).get("trained_at")
+        model = self._model_payload() or {}
+        data["last_trained_at"] = model.get("trained_at")
+        data["holdout_accuracy"] = model.get("holdout_accuracy")
+        data["majority_baseline_accuracy"] = model.get("majority_baseline_accuracy")
+        data["beats_baseline"] = model.get("beats_baseline")
         return data
 
     def get_recent_opportunities(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,"
+                "SELECT symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
                 "mfe_pct,mae_pct,execution_status,source,shadow_probability "
                 "FROM opportunities ORDER BY observed_at DESC LIMIT ?",
                 (max(1,min(int(limit),100)),),
