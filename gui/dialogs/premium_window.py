@@ -13,6 +13,7 @@ Changes:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Dict, List, Optional, Tuple
 import tkinter as tk
@@ -113,10 +114,9 @@ _TESTIMONIALS: List[Tuple[str, str, str]] = [
 
 # ── Features (unchanged) ─────────────────────────────────────
 _FEATURES: List[str] = [
-    "Market scanning and signal analysis",
-    "Additional coin coverage and indicators",
-    "Backtesting and AI-assisted trade learning",
-    "Premium trading-bot and automation features",
+    "Higher market-scan allowance and broader coin coverage",
+    "Premium backtesting and AI-assisted trade-learning tools",
+    "Additional trading-bot and automation capabilities",
 ]
 
 # ── ROI Rows (UPDATED with new pricing) ──────────────────────
@@ -168,7 +168,7 @@ class PremiumWindow(BaseDialog):
     def __init__(self, parent: tk.Widget, app) -> None:
         super().__init__(
             parent, app,
-            title="⭐ Go Premium — Unlock Your Full Edge",
+            title="Premium plan and payment",
             width=680, height=820,
             resizable=(False, True),
             min_size=(600, 780),
@@ -177,7 +177,7 @@ class PremiumWindow(BaseDialog):
         self.tron_client = TronscanClient()
         self._qr_photo: Optional[ImageTk.PhotoImage] = None
         self._verifying = False
-        self._plan_var = tk.StringVar(value=_PLANS[1][0])
+        self._plan_var = tk.StringVar(value=_PLANS[0][0])
 
         # One page, one sequence: status -> plan -> payment -> verification.
         canvas = tk.Canvas(self.body, bg=T.BG_APP, highlightthickness=0)
@@ -205,8 +205,8 @@ class PremiumWindow(BaseDialog):
         self._build_status_banner(content)
         self._build_features_section(content)
         self._build_plan_section(content)
-        self._build_wallet_section(content)
         self._build_steps_section(content)
+        self._build_wallet_section(content)
         self._build_tx_section(content)
 
         tk.Label(
@@ -938,8 +938,11 @@ class PremiumWindow(BaseDialog):
         if not tx_hash:
             self.show_warning("Missing TX Hash", "Please paste the transaction hash.")
             return
-        if len(tx_hash) < 60:
-            self.show_warning("Invalid TX Hash", f"Transaction hash is too short ({len(tx_hash)} chars).\nA valid TronScan hash has 64 characters.")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
+            self.show_warning(
+                "Invalid TX Hash",
+                "A Tron transaction hash must contain exactly 64 hexadecimal characters.",
+            )
             return
         months, _ = _PLAN_MAP.get(self._plan_var.get(), (0, 0.0))
         if not months:
