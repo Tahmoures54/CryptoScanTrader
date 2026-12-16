@@ -465,8 +465,10 @@ class OpportunityLearning:
             return {"trained": False, "reason": "insufficient_class_balance", "samples": total}
         x_train = np.asarray(train_x, dtype=float)
         x_test = np.asarray(test_x, dtype=float)
-        means = np.nanmean(x_train, axis=0)
-        means = np.where(np.isfinite(means), means, 0.0)
+        means = np.zeros(x_train.shape[1], dtype=float)
+        for column in range(x_train.shape[1]):
+            valid = x_train[:, column][np.isfinite(x_train[:, column])]
+            means[column] = float(np.mean(valid)) if valid.size else 0.0
         x_train = np.where(np.isfinite(x_train), x_train, means)
         x_test = np.where(np.isfinite(x_test), x_test, means)
         scales = np.std(x_train, axis=0)
