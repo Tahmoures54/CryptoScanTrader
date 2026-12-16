@@ -747,6 +747,31 @@ class CCXTClient(ExchangeBase):
         average = raw_order.get("average") or raw_order.get("avgPrice")
         executed_price = average or raw_order.get("price") or raw_order.get("last") or None
 
+        # CCXT may expose commissions as fee/fees, while Binance's raw
+        # create/fetch order payload can expose them in info.fills.
+        fee = raw_order.get("fee")
+        fees = raw_order.get("fees")
+        if fee is None and fees:
+            fee = fees
+        if fee is None:
+            info = raw_order.get("info") or {}
+            fills = info.get("fills") or []
+            aggregated: Dict[str, float] = {}
+            for fill in fills:
+                currency = str(fill.get("commissionAsset") or "").upper()
+                try:
+                    cost = float(fill.get("commission") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if currency and cost >= 0:
+                    aggregated[currency] = aggregated.get(currency, 0.0) + cost
+            if aggregated:
+                parsed_fees = [
+                    {"cost": cost, "currency": currency}
+                    for currency, cost in aggregated.items()
+                ]
+                fee = parsed_fees[0] if len(parsed_fees) == 1 else parsed_fees
+
         return {
             "order_id": raw_order.get("id")
             or raw_order.get("orderId")
@@ -767,7 +792,7 @@ class CCXTClient(ExchangeBase):
             "time": raw_order.get("timestamp"),
             "update_time": raw_order.get("lastTradeTimestamp") or raw_order.get("updateTime"),
             "cost": raw_order.get("cost"),
-            "fee": raw_order.get("fee"),
+            "fee": fee,
             "raw": raw_order,
         }
 
