@@ -81,3 +81,16 @@ def test_unexpected_status_load_failure_is_marked_as_integrity_error(monkeypatch
     assert manager._status["trial_active"] is False
     assert manager._status["bot_trial_active"] is False
     assert manager._status["refresh_count"] == 0
+
+
+def test_corrupt_scan_limit_key_denies_allowance_without_resetting(tmp_path, monkeypatch):
+    key_path = tmp_path / "limit_key.key"
+    limit_path = tmp_path / "scan_limit.enc"
+    key_path.write_bytes(b"damaged-key")
+
+    monkeypatch.setattr(encryption, "APPDATA_DIR", str(tmp_path))
+    monkeypatch.setattr(encryption, "ENCRYPTED_LIMIT_FILE", str(limit_path))
+
+    assert encryption.init_scan_limit() == 0
+    assert key_path.read_bytes() == b"damaged-key"
+    assert not limit_path.exists()
