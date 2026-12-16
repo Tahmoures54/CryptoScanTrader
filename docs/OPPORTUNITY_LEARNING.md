@@ -45,7 +45,7 @@ The opportunity model reads only its own SQLite opportunity ledger. It never rea
 
 ## Current limitations
 
-- The scanner currently observes point-in-time prices on refresh; OHLC high/low fields are used when present. Tick-by-tick or full candle replay is not implied.
+- The scanner currently observes point-in-time prices on refresh. Only explicitly scoped Observation High/Low values are used for intraperiod exits; generic daily High/Low values are ignored to avoid using pre-signal price history. Tick-by-tick or full candle replay is not implied.
 - The initial default simulated risk levels are 3% stop-loss and 7% take-profit unless row-specific values are supplied.
 - A missed signal's reason is only as precise as the paper engine's recorded decision. Pending confirmation and other deferred states may remain unresolved until linked or expired.
 - Backtest samples must be imported with point-in-time features. Never pass future-derived features into the sample.
