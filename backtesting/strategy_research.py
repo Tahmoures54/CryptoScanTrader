@@ -171,7 +171,7 @@ def validate_custom_strategy(spec: Dict[str, Any]) -> Dict[str, Any]:
         "EMA_200", "BB Upper", "BB Lower", "BB Middle", "ATR", "ADX",
         "Stochastic_K", "Stochastic_D", "close", "volume",
     }
-    allowed_ops = {"gt", "gte", "lt", "lte", "cross_above", "cross_below"}
+    allowed_ops = {"gt", "gte", "lt", "lte", "gt_indicator", "lt_indicator", "cross_above", "cross_below"}
     if not isinstance(spec, dict):
         raise ValueError("Custom strategy must be a JSON object.")
     normalized: Dict[str, Any] = {}
@@ -194,10 +194,10 @@ def validate_custom_strategy(spec: Dict[str, Any]) -> Dict[str, Any]:
             if indicator not in allowed_indicators or op not in allowed_ops:
                 raise ValueError(f"Unsupported indicator/operator: {indicator}/{op}.")
             item = {"indicator": indicator, "operator": op}
-            if op in {"cross_above", "cross_below"}:
+            if op in {"cross_above", "cross_below", "gt_indicator", "lt_indicator"}:
                 other = condition.get("crosses")
                 if other not in allowed_indicators:
-                    raise ValueError("Cross rules require a supported 'crosses' indicator.")
+                    raise ValueError("Indicator comparisons require a supported 'crosses' indicator.")
                 item["crosses"] = other
             else:
                 value = condition.get("value")
@@ -217,18 +217,24 @@ def _rule_matches(row: pd.Series, previous: Optional[pd.Series], group: Dict[str
             outcomes.append(False)
             continue
         op = rule["operator"]
-        if op in {"cross_above", "cross_below"}:
-            if previous is None:
-                outcomes.append(False)
-                continue
-            prev_left, prev_right = previous.get(rule["indicator"]), previous.get(rule["crosses"])
+        if op in {"cross_above", "cross_below", "gt_indicator", "lt_indicator"}:
             right = row.get(rule["crosses"])
-            if pd.isna(prev_left) or pd.isna(prev_right) or pd.isna(right):
+            if pd.isna(right):
                 outcomes.append(False)
-            elif op == "cross_above":
-                outcomes.append(float(prev_left) <= float(prev_right) and float(current) > float(right))
+            elif op == "gt_indicator":
+                outcomes.append(float(current) > float(right))
+            elif op == "lt_indicator":
+                outcomes.append(float(current) < float(right))
+            elif previous is None:
+                outcomes.append(False)
             else:
-                outcomes.append(float(prev_left) >= float(prev_right) and float(current) < float(right))
+                prev_left, prev_right = previous.get(rule["indicator"]), previous.get(rule["crosses"])
+                if pd.isna(prev_left) or pd.isna(prev_right):
+                    outcomes.append(False)
+                elif op == "cross_above":
+                    outcomes.append(float(prev_left) <= float(prev_right) and float(current) > float(right))
+                else:
+                    outcomes.append(float(prev_left) >= float(prev_right) and float(current) < float(right))
         else:
             value = float(rule["value"])
             outcomes.append({
