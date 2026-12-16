@@ -435,6 +435,7 @@ class TradingBot:
                 history_interval  = getattr(self.config, "candle_interval", "15m"),
                 # v3.3: کارمزد واقعی از کانفیگ
                 fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
+                state_file        = str(self.state_file.with_name("simulator_exchange_state.json")),
             )
         else:
             # Real-money execution is intentionally blocked until durable
