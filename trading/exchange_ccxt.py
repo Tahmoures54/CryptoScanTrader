@@ -513,8 +513,11 @@ class CCXTClient(ExchangeBase):
         """
         if self.exchange_id != "binance" or self.futures:
             raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
-        if not hasattr(self, "_sandbox_enabled"):
-            raise RuntimeError("Exchange sandbox state is unknown; refusing OCO submission.")
+        if not getattr(self, "_sandbox_enabled", False):
+            raise RuntimeError(
+                "Binance OCO submission is restricted to an explicitly enabled Testnet "
+                "in this remediation branch."
+            )
 
         formatted = self.resolve_symbol(symbol)
         market = self.exchange.market(formatted)
