@@ -233,3 +233,68 @@ def test_paper_pipeline_does_not_duplicate_opportunity_when_trade_sync_repeats(t
     assert second["linked"] == 0
     assert second["labeled"] == 1
     assert len(service.get_recent_opportunities(10)) == 1
+
+
+def test_real_exchange_trades_require_verified_closed_net_fills_and_are_idempotent(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    base = {
+        "exchange": "binance",
+        "exchange_trade_id": "fill-9001",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "entry_time": "2026-01-01T10:00:00",
+        "exit_time": "2026-01-01T11:00:00",
+        "entry_price": 100.0,
+        "exit_price": 102.0,
+        "status": "closed",
+        "net_return_pct": 1.72,
+        "pnl_is_net": True,
+        "exchange_verified": True,
+        "entry_indicators": {"RSI": 39.0, "ADX": 31.0, "Quality": 0.9},
+    }
+
+    rejected = service.sync_real_trades([{**base, "exchange_verified": False}])
+    assert rejected == {"imported": 0, "duplicates": 0, "rejected": 1}
+
+    imported = service.sync_real_trades([base])
+    assert imported == {"imported": 1, "duplicates": 0, "rejected": 0}
+    duplicate = service.sync_real_trades([base])
+    assert duplicate == {"imported": 0, "duplicates": 1, "rejected": 0}
+
+    summary = service.get_summary()
+    assert summary["real_trades"] == 1
+    assert summary["training_samples"] == 1
+    rows = service._training_rows()
+    assert len(rows) == 1
+    assert rows[0]["source"] == "real"
+    assert rows[0]["outcome"] == "win"
+
+
+def test_real_fill_replaces_linked_signal_label_in_training_without_double_counting(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    start = datetime(2026, 1, 1, 10, 0)
+    service.observe_market([_row()], observed_at=start)
+    opportunity_id = service.get_recent_opportunities(1)[0]["opportunity_id"]
+    service.observe_market([_row(108.0)], observed_at=start + timedelta(minutes=5))
+
+    real_fill = {
+        "exchange": "binance",
+        "exchange_trade_id": "fill-linked-1",
+        "opportunity_id": opportunity_id,
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "entry_time": start.isoformat(),
+        "exit_time": (start + timedelta(minutes=20)).isoformat(),
+        "entry_price": 100.0,
+        "exit_price": 101.0,
+        "status": "closed",
+        "net_return_pct": -0.4,
+        "pnl_is_net": True,
+        "exchange_verified": True,
+        "entry_indicators": {"RSI": 42.0, "ADX": 28.0},
+    }
+    assert service.sync_real_trades([real_fill])["imported"] == 1
+    rows = service._training_rows()
+    assert len(rows) == 1
+    assert rows[0]["source"] == "real"
+    assert rows[0]["outcome"] == "loss"
