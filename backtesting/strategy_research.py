@@ -347,6 +347,12 @@ def run_strategy_backtest(
                         "target": entry * (1 + config.take_profit_pct / 100),
                         "regime": str(work.iloc[i - 1]["market_regime"]),
                     }
+                    # The entry candle can also hit a protective level. Apply
+                    # the same conservative stop-first rule to that candle.
+                    if float(row["low"]) <= position["stop"]:
+                        close_position(i, position["stop"], "stop_loss")
+                    elif float(row["high"]) >= position["target"]:
+                        close_position(i, position["target"], "take_profit")
         mark = capital + (position["qty"] * float(row["close"]) - position["entry_fee"] if position else 0.0)
         equity_curve.append(mark)
 
