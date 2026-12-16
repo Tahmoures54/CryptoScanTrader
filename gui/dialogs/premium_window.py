@@ -259,14 +259,15 @@ class PremiumWindow(BaseDialog):
         summary = _get_user_summary(self.app)
         if summary.get("is_premium"):
             days = summary.get("plan_days_left")
-            plan = summary.get("plan", "Premium")
-            text = f"Premium active: {plan.upper()}"
+            raw_plan = summary.get("plan", "Premium")
+            plan_label = raw_plan.replace("months", " month(s)").replace("month", " month")
+            text = f"Premium active: {plan_label}"
             if days is not None:
                 text += f" · {days} day(s) remaining"
             color, bg = T.SUCCESS_DARK, T.SUCCESS_BG
         else:
             used = summary.get("refresh_count", 0)
-            text = f"Free access · {used}/{DAILY_FREE_REFRESH_LIMIT} daily scans used"
+            text = f"Free access · {used}/{DAILY_FREE_REFRESH_LIMIT} daily scans remaining"
             color, bg = T.TEXT_SECONDARY, T.BG_PANEL
 
         bar = tk.Frame(parent, bg=bg, pady=_px(T.PAD_SM))
