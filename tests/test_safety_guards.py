@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from trading.trader import TradingBot
+from trading.bot_config import BotConfig, validate_config
 
 
 def _stateful_bot(tmp_path):
@@ -395,3 +396,76 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     assert bot.recovery_required is True
     bot.exchange.place_order.assert_not_called()
     assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
+
+
+
+def test_binance_requires_both_credentials_and_never_falls_back_to_simulator():
+    config = BotConfig(exchange="binance", testnet=True, api_key="only-key")
+
+    errors = validate_config(config)
+
+    assert any("Both Binance API key and API secret are required" in item for item in errors)
+
+
+def test_binance_testnet_accepts_complete_credentials_and_spot_only():
+    config = BotConfig(
+        exchange="binance",
+        testnet=True,
+        api_key="test-key",
+        api_secret="test-secret",
+        futures=False,
+    )
+
+    assert validate_config(config) == []
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_risk_validation_rejects_non_finite_numbers(value):
+    config = BotConfig(risk_per_trade=value)
+
+    assert any("risk_per_trade must be a finite number" in item for item in validate_config(config))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("risk_per_trade", 5.01),
+        ("max_open_positions", 21),
+        ("stop_loss_percent", 0),
+        ("take_profit_percent", 501),
+        ("max_drawdown_percent", 100.1),
+        ("fixed_position_quote", -1),
+        ("min_signal_strength", 1.1),
+        ("check_interval_seconds", 4),
+        ("kline_limit", 1001),
+    ],
+)
+def test_risk_validation_rejects_out_of_range_values(field, value):
+    config = BotConfig()
+    setattr(config, field, value)
+
+    assert validate_config(config)
+
+
+def test_config_rejects_futures_and_unknown_exchanges():
+    futures_config = BotConfig(futures=True)
+    unknown_exchange = BotConfig(exchange="toobit")
+
+    assert any("Futures trading is disabled" in item for item in validate_config(futures_config))
+    assert any("Unsupported exchange" in item for item in validate_config(unknown_exchange))
+
+
+def test_config_rejects_duplicate_and_malformed_market_symbols():
+    duplicate = BotConfig(trading_pairs=["BTCUSDT", "BTC/USDT"])
+    malformed = BotConfig(trading_pairs=["BTC/USDT;DROP TABLE"])
+
+    assert any("duplicate markets" in item for item in validate_config(duplicate))
+    assert any("valid symbol" in item for item in validate_config(malformed))
+
+
+def test_direct_exchange_initialization_rejects_missing_testnet_credentials():
+    bot = object.__new__(TradingBot)
+    bot.config = BotConfig(exchange="binance", testnet=True, api_key="", api_secret="")
+
+    with pytest.raises(RuntimeError, match="Both Binance API key and API secret are required"):
+        bot._init_exchange()
