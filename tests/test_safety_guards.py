@@ -23,8 +23,8 @@ def test_stop_preserves_open_positions_and_pending_orders():
     assert bot._last_entry_attempt_ts == {}
 
 
-def test_live_exchange_requires_explicit_opt_in(monkeypatch):
-    monkeypatch.delenv("CRYPTOSCANNER_ALLOW_LIVE_TRADING", raising=False)
+def test_live_exchange_is_blocked_until_recovery_and_protection_exist(monkeypatch):
+    monkeypatch.setenv("CRYPTOSCANNER_ALLOW_LIVE_TRADING", "1")
     bot = object.__new__(TradingBot)
 
     class Config:
@@ -34,5 +34,5 @@ def test_live_exchange_requires_explicit_opt_in(monkeypatch):
 
     bot.config = Config()
 
-    with pytest.raises(RuntimeError, match="Live trading is disabled by default"):
+    with pytest.raises(RuntimeError, match="durable position recovery"):
         bot._init_exchange()
