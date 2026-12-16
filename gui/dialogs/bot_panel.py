@@ -1148,20 +1148,31 @@ class BotSettingsWindow(BaseDialog):
             font=T.font(size=T.FONT_SM),
             bg=T.BG_APP, fg=T.TEXT_SECONDARY,
         ).pack(anchor="w", pady=(0, T.PAD_XS))
+        self._strategy_labels = {
+            "advanced": "Original Strategy (Advanced)",
+            "composite": "Composite Strategy",
+            "basic": "Basic Signals",
+            "momentum": "Momentum",
+            "mean_reversion": "Mean Reversion",
+            "trend_pullback": "Trend Pullback",
+            "breakout": "Breakout",
+            "indicator_rsi": "RSI Re-entry",
+            "indicator_macd": "MACD Crossover",
+            "indicator_bollinger": "Bollinger Band Re-entry",
+            "indicator_combo": "Indicator Confluence (2 of 3)",
+        }
+        current_strategy = getattr(self.config, "strategy", "advanced")
         self._strategy_var = tk.StringVar(
-            value=getattr(self.config, "strategy", "advanced")
+            value=self._strategy_labels.get(
+                current_strategy, self._strategy_labels["advanced"]
+            )
         )
         self._strategy_cb = ttk.Combobox(
             sf,
             textvariable=self._strategy_var,
-            values=[
-                "advanced", "composite", "basic", "momentum",
-                "mean_reversion", "trend_pullback", "breakout",
-                "indicator_rsi", "indicator_macd",
-                "indicator_bollinger", "indicator_combo",
-            ],
+            values=list(self._strategy_labels.values()),
             state="readonly",
-            width=28,
+            width=34,
         )
         self._strategy_cb.pack(anchor="w", fill="x")
         tk.Label(
@@ -1225,7 +1236,11 @@ class BotSettingsWindow(BaseDialog):
             raw = var.get()
             setattr(self.config, key, int(raw) if key == "max_positions" else float(raw))
 
-        self.config.strategy           = self._strategy_var.get().strip() or "advanced"
+        selected_label = self._strategy_var.get().strip()
+        self.config.strategy = next(
+            (key for key, label in self._strategy_labels.items() if label == selected_label),
+            "advanced",
+        )
         self.config.use_ai              = self._use_ai_var.get()
         self.config.min_signal_strength = self._strength_var.get()
 
