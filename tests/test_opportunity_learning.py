@@ -132,6 +132,8 @@ def test_model_trains_only_after_minimum_labeled_data_and_uses_holdout(tmp_path)
             observed_at=start + timedelta(hours=index),
         )
 
+    # Backtest wins are training samples, not missed live-scanner opportunities.
+    assert service.get_summary()["missed_wins"] == 0
     result = service.train()
     assert result["trained"] is True
     assert result["samples"] == 60
