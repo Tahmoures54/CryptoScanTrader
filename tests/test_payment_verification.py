@@ -168,10 +168,10 @@ def test_payment_verifier_requires_valid_hash_and_network_fetcher():
     assert error == "No network function provided."
 
 
-def test_tronscan_client_uses_documented_mainnet_host_and_api_key_header(monkeypatch):
+def test_tronscan_client_uses_public_api_without_key_by_default(monkeypatch):
     from api.api_tronscan import TronscanClient
 
-    client = TronscanClient(api_key="test-tronscan-key")
+    client = TronscanClient()
     captured = {}
 
     def fake_request(url, params=None, headers=None, **kwargs):
@@ -185,6 +185,14 @@ def test_tronscan_client_uses_documented_mainnet_host_and_api_key_header(monkeyp
     assert result == {"hash": tx_hash}
     assert captured["url"] == "https://apilist.tronscanapi.com/api/transaction-info"
     assert captured["params"] == {"hash": tx_hash}
+    assert client.auth_method == "none"
+    assert client.api_key is None
+
+
+def test_tronscan_client_still_supports_optional_api_key():
+    from api.api_tronscan import TronscanClient
+
+    client = TronscanClient(api_key="test-tronscan-key")
     assert client.auth_method == "api_key"
     assert client.auth_header == "TRON-PRO-API-KEY"
     assert client.api_key == "test-tronscan-key"
