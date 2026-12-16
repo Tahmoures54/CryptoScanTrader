@@ -17,6 +17,7 @@ FIXES vs v3.2
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
@@ -187,6 +188,17 @@ class TradingBot:
                 fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
             )
         else:
+            # Live exchange access is opt-in. Testnet remains available without
+            # this extra acknowledgement; real-money trading requires an explicit
+            # environment variable set by the operator.
+            if not bool(getattr(self.config, "testnet", False)) and os.environ.get(
+                "CRYPTOSCANNER_ALLOW_LIVE_TRADING"
+            ) != "1":
+                raise RuntimeError(
+                    "Live trading is disabled by default. Set "
+                    "CRYPTOSCANNER_ALLOW_LIVE_TRADING=1 only after reviewing "
+                    "exchange permissions, balances, and risk settings."
+                )
             from .exchange_ccxt import CCXTClient
             self.exchange = CCXTClient(
                 exchange_id = exchange_id,
@@ -234,10 +246,19 @@ class TradingBot:
             and self.thread != threading.current_thread()
         ):
             self.thread.join(timeout=10)
+        # Never discard exchange-related state on stop. Positions may still be
+        # open on the exchange; clearing this cache would make them invisible.
         with self.lock:
-            self.positions.clear()
-            self.pending_orders.clear()
+            open_positions = len(self.positions)
+            pending = len(self.pending_orders)
             self._last_entry_attempt_ts.clear()
+        if open_positions or pending:
+            logger.critical(
+                "Bot stopped with %d tracked position(s) and %d pending order(s). "
+                "They were retained in memory; verify/reconcile them on the exchange. "
+                "Do not assume they were closed.",
+                open_positions, pending,
+            )
         logger.info("⏹️ SmartBot Engine Stopped")
 
     def get_status(self) -> Dict[str, Any]:
