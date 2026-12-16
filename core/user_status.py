@@ -17,8 +17,9 @@ import logging
 import os
 import re
 import threading
-from contextlib import contextmanager
 import time
+import uuid
+from contextlib import contextmanager
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -64,7 +65,7 @@ def _cross_process_status_lock():
         # Windows byte-range locks require the target byte to exist.
         lock_file.seek(0, os.SEEK_END)
         if lock_file.tell() == 0:
-            lock_file.write(b"\\0")
+            lock_file.write(b"\0")
             lock_file.flush()
         lock_file.seek(0)
 
