@@ -313,12 +313,6 @@ def save_user_status(
     status: Dict[str, Any],
     device_id: Optional[str] = None,
 ) -> None:
-    # Local callers cannot prove an on-chain payment. Premium activation is
-    # performed only by verify_usdt_transaction after validating a transfer.
-    raise PermissionError(
-        "Direct premium activation is disabled; use verify_usdt_transaction."
-    )
-
     did = device_id or get_device_id()
     with _STATUS_LOCK:
         st = _normalize(status, did)
@@ -447,6 +441,12 @@ def activate_premium_plan(
         raise ValueError(
             f"Invalid plan duration: {months}. Must be one of {VALID_PLAN_MONTHS}."
         )
+
+    # Local callers cannot prove an on-chain payment. Premium activation is
+    # performed only by verify_usdt_transaction after validating a transfer.
+    raise PermissionError(
+        "Direct premium activation is disabled; use verify_usdt_transaction."
+    )
 
     did = device_id or get_device_id()
     with _STATUS_LOCK:
