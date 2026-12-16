@@ -184,3 +184,26 @@ def test_market_order_creation_is_not_retried_after_ambiguous_timeout():
         )
 
     exchange.create_order.assert_called_once()
+
+
+
+def test_binance_order_parser_extracts_commissions_from_raw_fills():
+    client = _client(SimpleNamespace())
+    parsed = client._parse_order({
+        "id": "42",
+        "symbol": "BTC/USDT",
+        "filled": 0.01,
+        "average": 50_000,
+        "status": "closed",
+        "info": {
+            "fills": [
+                {"commission": "0.000005", "commissionAsset": "BTC"},
+                {"commission": "0.20", "commissionAsset": "USDT"},
+            ]
+        },
+    })
+
+    assert parsed["fee"] == [
+        {"cost": 0.000005, "currency": "BTC"},
+        {"cost": 0.2, "currency": "USDT"},
+    ]
