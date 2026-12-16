@@ -1267,6 +1267,10 @@ class BotSettingsWindow(BaseDialog):
                 return
 
         self.panel._save_cfg()
+        # The panel may be attached to a bot created before this settings dialog.
+        # Keep its in-memory configuration synchronized with the persisted choice.
+        if self.panel.bot is not None:
+            self.panel.bot.config = self.config
         messagebox.showinfo("Saved", "Bot configuration saved successfully.", parent=self)
 
         exchange = self.config.exchange.lower()
