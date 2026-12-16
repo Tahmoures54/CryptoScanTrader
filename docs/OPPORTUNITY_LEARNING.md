@@ -55,8 +55,8 @@ The opportunity model reads only its own SQLite opportunity ledger. It never rea
 ## Verified real exchange fills
 
 Closed real trades may be imported through `OpportunityLearning.sync_real_trades()`.
-The importer accepts only records that explicitly identify the exchange and unique
-exchange trade ID, are marked `exchange_verified=True`, are closed, and provide
+The importer accepts only records that explicitly identify the exchange and a stable
+unique ID for one completed round-trip position (not each individual partial fill), are marked `exchange_verified=True`, are closed, and provide
 `pnl_is_net=True` with a finite `net_return_pct`, entry/exit prices and timestamps.
 Open orders, partial/unconfirmed fills, gross PnL, and unverified/manual records are
 rejected. Duplicate exchange fills are ignored using the exchange + trade ID key.
