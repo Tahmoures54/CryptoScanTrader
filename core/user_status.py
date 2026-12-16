@@ -309,7 +309,7 @@ def load_user_status(device_id: Optional[str] = None) -> Dict[str, Any]:
     """
     did = device_id or get_device_id()
 
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         _cleanup_orphan_tmps()
         try:
             st = _read_raw(did)
@@ -347,7 +347,7 @@ def save_user_status(
     device_id: Optional[str] = None,
 ) -> None:
     did = device_id or get_device_id()
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         # Never let a stale in-memory copy overwrite an existing damaged file.
         existing = _read_raw(did)
         if existing and existing.get("device_id") != did:
@@ -361,7 +361,7 @@ def _save_raw(st: Dict[str, Any], did: str) -> None:
     Backward-compatible wrapper.
     کدهای قدیمی که مستقیم _save_raw صدا می‌زدند را پشتیبانی می‌کند.
     """
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         _write_raw(st, did)
 
 # ══════════════════════════════════════════════════════════════
