@@ -122,7 +122,7 @@ class CryptoScannerApp:
         self.enable_risk_var     = tk.BooleanVar(value=True)
         self.simple_mode_var     = tk.BooleanVar(value=False)
         self.auto_refresh_var    = tk.BooleanVar(value=True)
-        self.api_source_var      = tk.StringVar(value="CoinGecko")
+        self.api_source_var      = tk.StringVar(value="Auto (Recommended)")
         self.adv_limit_var       = tk.IntVar(value=DEFAULT_ADV_LIMIT)
         self.email_alert_var     = tk.StringVar(value="")
         self.signal_quality_var  = tk.StringVar(value="Medium (balanced)")
@@ -199,7 +199,7 @@ class CryptoScannerApp:
         if os.path.exists(CONFIG_FILE):
             cfg.read(CONFIG_FILE)
             if cfg.has_section("Settings"):
-                self.api_source_var.set(cfg.get("Settings", "api_source", fallback="CoinGecko"))
+                self.api_source_var.set(cfg.get("Settings", "api_source", fallback="Auto (Recommended)"))
                 self.enable_advanced_var.set(cfg.getboolean("Settings", "enable_advanced", fallback=False))
                 self.enable_risk_var.set(cfg.getboolean("Settings", "enable_risk", fallback=True))
                 self.adv_limit_var.set(cfg.getint("Settings", "adv_limit", fallback=DEFAULT_ADV_LIMIT))
@@ -390,7 +390,7 @@ class CryptoScannerApp:
             api_source = self.api_source_var.get()
             strategy = self._get_active_strategy()
 
-            if api_source == "Binance":
+            if api_source in ("Binance", "Auto (Recommended)"):
                 self._ui_status("Fetching top coins & indicators via Binance…")
                 try:
                     fetch_count = int(self.cnt_entry.get())
