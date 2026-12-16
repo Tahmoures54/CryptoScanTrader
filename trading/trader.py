@@ -310,6 +310,60 @@ class TradingBot:
         self._persist_state()
         return result, intent_key
 
+    def _install_exchange_protection(self, symbol: str, position: Dict[str, Any]) -> None:
+        """Install and durably record exchange-side protection before normal operation."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance":
+            return
+        installer = getattr(self.exchange, "place_protective_oco", None)
+        if not callable(installer):
+            self.recovery_required = True
+            position["protection_status"] = "unsupported"
+            self._persist_state()
+            raise RuntimeError("Binance OCO protection adapter is unavailable; trading halted.")
+
+        client_id = "cs-oco-" + uuid.uuid4().hex[:20]
+        intent_key = f"protection-intent-{client_id}"
+        self.pending_orders[intent_key] = {
+            "symbol": symbol,
+            "side": "sell",
+            "client_order_id": client_id,
+            "status": "protection_submitting",
+            "created_at": datetime.now().isoformat(),
+            "kind": "binance_spot_oco",
+        }
+        position["protection_status"] = "submitting"
+        position["protection_client_order_id"] = client_id
+        self._persist_state()
+        try:
+            result = installer(
+                symbol=symbol,
+                quantity=float(position["quantity"]),
+                stop_price=float(position["stop_loss"]),
+                take_profit_price=float(position["take_profit"]),
+                client_order_id=client_id,
+            )
+            list_id = result.get("order_list_id")
+            if not list_id:
+                raise RuntimeError("Binance did not confirm an OCO order-list ID.")
+        except Exception as exc:
+            self.pending_orders[intent_key]["status"] = "protection_submission_unknown"
+            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            position["protection_status"] = "unknown"
+            self.recovery_required = True
+            self._persist_state()
+            logger.critical(
+                "Exchange protection for %s is unconfirmed; new trading is blocked.",
+                symbol,
+            )
+            raise
+
+        position["protection_order_list_id"] = str(list_id)
+        position["protection_status"] = "active"
+        position["protection_confirmed_at"] = datetime.now().isoformat()
+        self.pending_orders.pop(intent_key, None)
+        self._persist_state()
+        logger.info("Binance OCO protection confirmed for %s (list %s).", symbol, list_id)
+
     def _init_exchange(self) -> None:
         exchange_id = (
             getattr(self.config, "exchange", "") or "simulator"
@@ -337,6 +391,11 @@ class TradingBot:
                     "Live trading is disabled: durable position recovery, "
                     "exchange-side stop protection, and exchange reconciliation "
                     "are not yet implemented. Use the simulator or exchange testnet."
+                )
+            if exchange_id != "binance":
+                raise RuntimeError(
+                    "Exchange testnet trading is currently restricted to Binance Spot "
+                    "because native protective OCO orders are only implemented there."
                 )
             from .exchange_ccxt import CCXTClient
             self.exchange = CCXTClient(
@@ -807,6 +866,30 @@ class TradingBot:
         logger.info(
             "📉 Closing %s on %s (%s)", pos["side"].upper(), symbol, reason
         )
+        protection_id = pos.get("protection_order_list_id")
+        if protection_id:
+            cancel_protection = getattr(self.exchange, "cancel_protective_oco", None)
+            if not callable(cancel_protection):
+                self.recovery_required = True
+                pos["protection_status"] = "cancel_unsupported"
+                self._persist_state()
+                logger.critical("Cannot safely close %s: OCO cancellation is unsupported.", symbol)
+                return
+            try:
+                cancel_protection(symbol, str(protection_id))
+                pos["protection_status"] = "cancelled_for_manual_close"
+                pos.pop("protection_order_list_id", None)
+                self._persist_state()
+            except Exception as exc:
+                self.recovery_required = True
+                pos["protection_status"] = "cancel_unknown"
+                pos["protection_error"] = str(exc)[:300]
+                self._persist_state()
+                logger.critical(
+                    "OCO cancellation for %s is uncertain; refusing a second sell order.",
+                    symbol,
+                )
+                return
         try:
             order, intent_key = self._submit_order_with_intent(
                 symbol, exchange_side, qty, "close"
@@ -1066,6 +1149,16 @@ class TradingBot:
                 ),
             }
             self._persist_state()
+
+        # A fully filled Binance Spot entry is not considered operational until
+        # its exchange-native OCO protection is confirmed and persisted.
+        if not self.recovery_required:
+            try:
+                self._install_exchange_protection(
+                    order["symbol"], self.positions[order["symbol"]]
+                )
+            except Exception as exc:
+                logger.critical("Position %s remains under recovery lock: %s", order["symbol"], exc)
 
         log_trade(
             {
