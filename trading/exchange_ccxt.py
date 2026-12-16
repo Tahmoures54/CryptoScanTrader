@@ -521,7 +521,7 @@ class CCXTClient(ExchangeBase):
             price,
             params,
         )
-        return self._parse_order(raw)
+        return self._enrich_order_fee_from_trades(self._parse_order(raw))
 
     def place_protective_oco(
         self,
