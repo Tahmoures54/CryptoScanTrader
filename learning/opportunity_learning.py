@@ -375,9 +375,11 @@ class OpportunityLearning:
     def sync_real_trades(self, trades: list[dict[str, Any]]) -> dict[str, int]:
         """Import exchange-verified, closed fills with explicitly net PnL.
 
-        This is an ingestion boundary, not an exchange client. Callers must provide
-        authoritative exchange trade IDs, verified fill status, and net returns
-        after all fees. Duplicate exchange fills are ignored idempotently.
+        This is an ingestion boundary, not an exchange client. The caller-supplied
+        exchange_verified flag is a trust assertion, not cryptographic proof; only
+        trusted code that has reconciled the aggregate round trip against exchange
+        order/trade history should call this method. Net returns must include fees.
+        Duplicate exchange trade records are ignored idempotently.
         """
         result = {"imported": 0, "duplicates": 0, "rejected": 0}
         with self._connect() as conn:
@@ -554,7 +556,7 @@ class OpportunityLearning:
                     WHERE r.opportunity_id=o.opportunity_id
                   )
                 UNION ALL
-                SELECT r.exit_time AS observed_at, r.features_json, r.outcome, 'real' AS source
+                SELECT r.entry_time AS observed_at, r.features_json, r.outcome, 'real' AS source
                 FROM real_trade_labels r
                 WHERE r.outcome IN ('win','loss')
                 ORDER BY observed_at ASC
