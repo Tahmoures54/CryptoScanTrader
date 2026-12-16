@@ -578,6 +578,22 @@ class CCXTClient(ExchangeBase):
         )
         return {"order_list_id": str(order_list_id), "raw": raw}
 
+    def get_protective_oco_status(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
+        """Fetch one Binance OCO list by its durable exchange order-list ID."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        formatted = self.resolve_symbol(symbol)
+        market_id = str(self.exchange.market(formatted).get("id") or "")
+        if not market_id or not str(order_list_id).strip():
+            raise ValueError("A valid Binance market and order-list ID are required.")
+        raw = self.exchange.request(
+            "orderList", "private", "GET",
+            {"symbol": market_id, "orderListId": int(order_list_id)},
+        )
+        if not isinstance(raw, dict):
+            raise RuntimeError("Binance orderList returned an unexpected response.")
+        return raw
+
     def get_open_protective_ocos(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Read Binance's open OCO lists for recovery; failures are not treated as empty."""
         if self.exchange_id != "binance" or self.futures:
