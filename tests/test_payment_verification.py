@@ -216,3 +216,34 @@ def test_payment_verifier_rejects_underpayment_even_within_old_tolerance(monkeyp
     assert not ok
     assert "exactly 10.00 USDT" in error
     assert writes == []
+
+
+def test_payment_replay_history_is_not_pruned_after_500_entries(monkeypatch, tmp_path):
+    device_id = "premium-test-device"
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    old_hashes = [f"{index:064x}" for index in range(500)]
+    state = {
+        "device_id": device_id, "plan": "free", "trial_active": False,
+        "trial_start": None, "bot_trial_active": False, "bot_trial_start": None,
+        "refresh_count": 0, "last_refresh_date": today,
+        "used_tx_hashes": old_hashes, "last_system_time": 0,
+    }
+    tx_hash = "f" * 64
+    response = _response(tx_hash)
+    saved = []
+    monkeypatch.setattr(user_status, "USER_STATUS_FILE", str(tmp_path / "status.enc"))
+    monkeypatch.setattr(user_status, "_read_raw", lambda _did: dict(state))
+    monkeypatch.setattr(
+        user_status, "_write_raw", lambda status, _did: saved.append(dict(status))
+    )
+
+    ok, error = user_status.verify_usdt_transaction(
+        tx_hash=tx_hash, months=1, fetch_func=lambda *_args: response,
+        device_id=device_id,
+    )
+
+    assert ok, error
+    assert len(saved[-1]["used_tx_hashes"]) == 501
+    assert saved[-1]["used_tx_hashes"][:500] == old_hashes
+    assert saved[-1]["used_tx_hashes"][-1] == tx_hash
+    assert (tmp_path / "status.enc.lock").exists()
