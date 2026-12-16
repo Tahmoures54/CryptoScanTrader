@@ -324,7 +324,7 @@ class UIFactory:
         _field_label(row1, "Fetch:")
         app.cnt_entry = ttk.Entry(row1, width=7)
         default_count = (
-            "1000" if app.api_source_var.get() == "CoinMarketCap" else "250"
+            "1000" if app.api_source_var.get() in ("CoinMarketCap", "Binance", "Auto (Recommended)") else "250"
         )
         app.cnt_entry.insert(0, default_count)
         app.cnt_entry.pack(side="left", padx=(0, T.PAD_XL))
@@ -333,7 +333,7 @@ class UIFactory:
         api_cb = ttk.Combobox(
             row1,
             textvariable=app.api_source_var,
-            values=["CoinGecko", "CoinMarketCap"],
+            values=["Auto (Recommended)", "CoinGecko", "CoinMarketCap", "Binance"],
             state="readonly",
             width=14,
         )

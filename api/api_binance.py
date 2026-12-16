@@ -16,6 +16,19 @@ class BinanceClient(ApiBaseClient):
         # We still call super with auth_header=None to keep the base class happy.
         super().__init__(api_key=api_key, auth_header=None)
 
+    def fetch_tickers(self) -> list[dict]:
+        """Fetch all 24h ticker statistics from Binance public REST API.
+
+        quoteVolume is quote-asset turnover over 24h, not market cap.
+        """
+        data = self._request(f"{self.BASE_URL}/ticker/24hr")
+        if not isinstance(data, list):
+            return []
+        return [
+            item for item in data
+            if isinstance(item, dict) and item.get("symbol")
+        ]
+
     def get_klines(
         self,
         symbol: str,

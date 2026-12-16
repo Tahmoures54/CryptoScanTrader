@@ -122,7 +122,7 @@ class CryptoScannerApp:
         self.enable_risk_var     = tk.BooleanVar(value=True)
         self.simple_mode_var     = tk.BooleanVar(value=False)
         self.auto_refresh_var    = tk.BooleanVar(value=True)
-        self.api_source_var      = tk.StringVar(value="CoinGecko")
+        self.api_source_var      = tk.StringVar(value="Auto (Recommended)")
         self.adv_limit_var       = tk.IntVar(value=DEFAULT_ADV_LIMIT)
         self.email_alert_var     = tk.StringVar(value="")
         self.signal_quality_var  = tk.StringVar(value="Medium (balanced)")
@@ -199,7 +199,7 @@ class CryptoScannerApp:
         if os.path.exists(CONFIG_FILE):
             cfg.read(CONFIG_FILE)
             if cfg.has_section("Settings"):
-                self.api_source_var.set(cfg.get("Settings", "api_source", fallback="CoinGecko"))
+                self.api_source_var.set(cfg.get("Settings", "api_source", fallback="Auto (Recommended)"))
                 self.enable_advanced_var.set(cfg.getboolean("Settings", "enable_advanced", fallback=False))
                 self.enable_risk_var.set(cfg.getboolean("Settings", "enable_risk", fallback=True))
                 self.adv_limit_var.set(cfg.getint("Settings", "adv_limit", fallback=DEFAULT_ADV_LIMIT))
@@ -390,7 +390,7 @@ class CryptoScannerApp:
             api_source = self.api_source_var.get()
             strategy = self._get_active_strategy()
 
-            if api_source == "Binance":
+            if api_source in ("Binance", "Auto (Recommended)"):
                 self._ui_status("Fetching top coins & indicators via Binance…")
                 try:
                     fetch_count = int(self.cnt_entry.get())
@@ -398,9 +398,28 @@ class CryptoScannerApp:
                     fetch_count = 250
 
                 df = build_binance_dataframe(limit=fetch_count, max_workers=3)
+                source_info = df.attrs.get("data_sources", {}) if isinstance(df, pd.DataFrame) else {}
+                universe_source = source_info.get("universe", "Unknown")
+                failed_sources = source_info.get("failed_sources", [])
+                if failed_sources:
+                    fallback_notice = (
+                        f"⚠ Data source fallback: {', '.join(failed_sources)} unavailable; "
+                        f"using {universe_source} for the market list."
+                    )
+                    logger.warning(fallback_notice)
+                    self._ui_status(fallback_notice)
+                else:
+                    self._ui_status(f"Market list: {universe_source}; candles: Binance.")
 
                 if df.empty:
-                    self.root.after(0, lambda: messagebox.showwarning("No Data", "No coins retrieved from Binance."))
+                    detail = (
+                        f"No valid Binance candle data was returned. "
+                        f"Market list source: {universe_source}. "
+                        "The scanner did not generate signals from incomplete data."
+                    )
+                    if failed_sources:
+                        detail += f" Failed sources: {', '.join(failed_sources)}."
+                    self.root.after(0, lambda msg=detail: messagebox.showwarning("Market Data Unavailable", msg))
                     return
 
                 # 🔴 FIX v6.0.6: Map 'close' to 'Price' so SignalTracker can evaluate open trades!
@@ -440,6 +459,9 @@ class CryptoScannerApp:
                         df["Risk"] = "N/A"
                 else:
                     df["Risk"] = "N/A"
+
+                # Preserve source diagnostics if later enrichment returns a new DataFrame.
+                df.attrs["data_sources"] = source_info
 
                 btc_row = df[df["Symbol"] == "BTC"]
                 btc_price = float(btc_row.iloc[0]["Price"]) if not btc_row.empty else None
@@ -673,7 +695,25 @@ class CryptoScannerApp:
             self.latest_signals = []
 
         self.apply_filter()
-        self.status_label.config(text=f"✅ Last refreshed: {datetime.now():%H:%M:%S} | Tracking signals...")
+        source_info = df.attrs.get("data_sources", {}) if isinstance(df, pd.DataFrame) else {}
+        universe_source = source_info.get("universe")
+        candle_source = source_info.get("candles")
+        failed_sources = source_info.get("failed_sources", [])
+        if universe_source and candle_source:
+            if failed_sources:
+                status_text = (
+                    f"⚠ Refreshed {datetime.now():%H:%M:%S} | "
+                    f"List: {universe_source} | Candles: {candle_source} | "
+                    f"Fallback after: {', '.join(failed_sources)}"
+                )
+            else:
+                status_text = (
+                    f"✅ Refreshed {datetime.now():%H:%M:%S} | "
+                    f"List: {universe_source} | Candles: {candle_source}"
+                )
+        else:
+            status_text = f"✅ Last refreshed: {datetime.now():%H:%M:%S} | Tracking signals..."
+        self.status_label.config(text=status_text)
 
         if self._pending_refresh:
             self._pending_refresh = False
@@ -1014,10 +1054,10 @@ class CryptoScannerApp:
 
     def on_api_source_change(self, _=None):
         source = self.api_source_var.get()
-        if source == "Binance":
+        if source in ("Binance", "Auto (Recommended)", "CoinMarketCap"):
             self.cnt_entry.delete(0, tk.END)
             self.cnt_entry.insert(0, "1000")
-        elif source == "CoinMarketCap":
+        elif source == "CoinGecko":
             self.cnt_entry.delete(0, tk.END)
             self.cnt_entry.insert(0, "1000")
         else:
