@@ -121,13 +121,11 @@ class CCXTClient(ExchangeBase):
             logger.exception("Failed to instantiate ccxt exchange %s: %s", self.exchange_id, e)
             raise
 
-        # Sandbox/testnet
-        try:
-            if testnet and hasattr(self.exchange, "set_sandbox_mode"):
-                self.exchange.set_sandbox_mode(True)
-                logger.info("Sandbox mode enabled for %s", self.exchange_id)
-        except Exception:
-            logger.debug("Sandbox mode not supported for %s", self.exchange_id)
+        # Sandbox/testnet must be positively enabled. Silently continuing after
+        # a failed sandbox switch can send a test run to production endpoints.
+        self._sandbox_enabled = False
+        if testnet:
+            self._enable_sandbox_mode()
 
         # Load markets
         self._ensure_markets_loaded()
@@ -138,6 +136,24 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+    def _enable_sandbox_mode(self) -> None:
+        """Enable exchange sandbox mode or fail closed; never silently fall back."""
+        setter = getattr(self.exchange, "set_sandbox_mode", None)
+        if not callable(setter):
+            raise RuntimeError(
+                f"Testnet was requested but {self.exchange_id} does not expose "
+                "CCXT set_sandbox_mode; refusing to connect."
+            )
+        try:
+            setter(True)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not enable testnet mode for {self.exchange_id}; "
+                "refusing to connect."
+            ) from exc
+        self._sandbox_enabled = True
+        logger.info("Sandbox mode enabled for %s", self.exchange_id)
+
     def _ensure_markets_loaded(self, retries: int = 3, backoff: float = 2.0) -> None:
         """Load market data with retry logic."""
         for attempt in range(1, retries + 1):
@@ -426,6 +442,13 @@ class CCXTClient(ExchangeBase):
         formatted = self.resolve_symbol(symbol)
         side_l = (side or "").lower().strip()
         type_l = (order_type or "").lower().strip()
+        normalized_type = "".join(ch for ch in type_l if ch.isalnum())
+        if "stop" in normalized_type or "takeprofit" in normalized_type:
+            raise NotImplementedError(
+                f"Native protective order type '{order_type}' is not enabled for "
+                f"{self.exchange_id}. Use an exchange-specific, testnet-verified "
+                "adapter; generic stopPrice/triggerPrice parameters are unsafe."
+            )
 
         params: Dict[str, Any] = kwargs.copy()
         if stop_price is not None:
@@ -474,6 +497,115 @@ class CCXTClient(ExchangeBase):
             params,
         )
         return self._parse_order(raw)
+
+    def place_protective_oco(
+        self,
+        symbol: str,
+        quantity: float,
+        stop_price: float,
+        take_profit_price: float,
+        client_order_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Place a Binance Spot OCO: LIMIT_MAKER take-profit + market STOP_LOSS.
+        The request is deliberately sent once; an ambiguous network result must
+        be reconciled, never retried as a second order list.
+        """
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        if not getattr(self, "_sandbox_enabled", False):
+            raise RuntimeError(
+                "Binance OCO submission is restricted to an explicitly enabled Testnet "
+                "in this remediation branch."
+            )
+
+        formatted = self.resolve_symbol(symbol)
+        market = self.exchange.market(formatted)
+        market_id = str(market.get("id") or "")
+        if not market_id:
+            raise RuntimeError(f"Binance market ID is unavailable for {formatted}.")
+
+        qty = float(self.exchange.amount_to_precision(formatted, float(quantity)))
+        stop = float(self.exchange.price_to_precision(formatted, float(stop_price)))
+        take = float(self.exchange.price_to_precision(formatted, float(take_profit_price)))
+        ticker = self._call(self.exchange.fetch_ticker, formatted)
+        last = float(ticker.get("last") or ticker.get("close") or 0)
+        if qty <= 0 or stop <= 0 or take <= 0 or last <= 0:
+            raise ValueError("OCO quantity and prices must be positive and ticker price available.")
+        if not stop < last < take:
+            raise ValueError(
+                f"Invalid SELL OCO prices: require stop-loss < last price < take-profit "
+                f"(got {stop} < {last} < {take})."
+            )
+
+        params: Dict[str, Any] = {
+            "symbol": market_id,
+            "side": "SELL",
+            "quantity": self.exchange.amount_to_precision(formatted, qty),
+            "aboveType": "LIMIT_MAKER",
+            "abovePrice": self.exchange.price_to_precision(formatted, take),
+            "belowType": "STOP_LOSS",
+            "belowStopPrice": self.exchange.price_to_precision(formatted, stop),
+            "newOrderRespType": "RESULT",
+        }
+        if client_order_id:
+            params["listClientOrderId"] = str(client_order_id)[:36]
+
+        # Do not route through _call(): its retry policy is unsafe for order submission.
+        raw = self.exchange.request("orderList/oco", "private", "POST", params)
+        if not isinstance(raw, dict) or raw.get("orderListId") is None:
+            raise RuntimeError("Binance OCO response did not contain orderListId; reconciliation required.")
+        return {
+            "order_list_id": str(raw["orderListId"]),
+            "client_order_id": raw.get("listClientOrderId"),
+            "symbol": formatted,
+            "status": raw.get("listOrderStatus") or raw.get("listStatusType") or "UNKNOWN",
+            "orders": raw.get("orders") or [],
+            "raw": raw,
+        }
+
+    def cancel_protective_oco(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
+        """Cancel a Binance Spot OCO list; never retry an ambiguous cancel."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        formatted = self.resolve_symbol(symbol)
+        market_id = str(self.exchange.market(formatted).get("id") or "")
+        if not market_id or not str(order_list_id).strip():
+            raise ValueError("A valid Binance market and order-list ID are required.")
+        raw = self.exchange.request(
+            "orderList", "private", "DELETE",
+            {"symbol": market_id, "orderListId": int(order_list_id)},
+        )
+        return {"order_list_id": str(order_list_id), "raw": raw}
+
+    def get_protective_oco_status(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
+        """Fetch one Binance OCO list by its durable exchange order-list ID."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        formatted = self.resolve_symbol(symbol)
+        market_id = str(self.exchange.market(formatted).get("id") or "")
+        if not market_id or not str(order_list_id).strip():
+            raise ValueError("A valid Binance market and order-list ID are required.")
+        raw = self.exchange.request(
+            "orderList", "private", "GET",
+            {"symbol": market_id, "orderListId": int(order_list_id)},
+        )
+        if not isinstance(raw, dict):
+            raise RuntimeError("Binance orderList returned an unexpected response.")
+        return raw
+
+    def get_open_protective_ocos(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Read Binance's open OCO lists for recovery; failures are not treated as empty."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        params: Dict[str, Any] = {}
+        if symbol:
+            formatted = self.resolve_symbol(symbol)
+            params["symbol"] = str(self.exchange.market(formatted).get("id") or "")
+        raw = self.exchange.request("openOrderList", "private", "GET", params)
+        if not isinstance(raw, list):
+            raise RuntimeError("Binance openOrderList returned an unexpected response.")
+        return raw
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict[str, Any]:
         formatted = self.resolve_symbol(symbol)
@@ -528,8 +660,12 @@ class CCXTClient(ExchangeBase):
         except Exception:
             try:
                 orders = self._call(self.exchange.fetch_closed_orders, target, limit)
-            except Exception:
-                orders = []
+            except Exception as exc:
+                # An unavailable history endpoint is not equivalent to an empty
+                # history. Recovery must fail closed rather than hide uncertainty.
+                raise RuntimeError(
+                    f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
+                ) from exc
 
         return [self._parse_order(o) for o in (orders or [])]
 
@@ -590,6 +726,10 @@ class CCXTClient(ExchangeBase):
             "order_id": raw_order.get("id")
             or raw_order.get("orderId")
             or raw_order.get("clientOrderId"),
+            "client_order_id": raw_order.get("clientOrderId")
+            or raw_order.get("clientOrderID")
+            or (raw_order.get("info") or {}).get("clientOrderId")
+            or (raw_order.get("info") or {}).get("clientOrderID"),
             "symbol": raw_order.get("symbol"),
             "side": raw_order.get("side"),
             "type": raw_order.get("type"),

@@ -16,8 +16,12 @@ FIXES vs v3.2
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import threading
+from pathlib import Path
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -125,6 +129,10 @@ class TradingBot:
         # State
         self.positions:     Dict[str, Dict] = {}
         self.pending_orders: Dict[str, Dict] = {}
+        self.recovery_required = False
+        self.recovery_report: Optional[Dict[str, Any]] = None
+        self.state_file = self._resolve_state_file()
+        self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
         self.trade_history  = load_trade_history(self.trade_log_file)
 
@@ -165,8 +173,204 @@ class TradingBot:
             except Exception:
                 logger.warning("Could not resolve configured pair %s", s)
 
+        if self.recovery_required:
+            try:
+                self.inspect_recovery()
+            except Exception as exc:
+                self.recovery_report = {
+                    "complete": False,
+                    "recovery_required": True,
+                    "automatic_clear": False,
+                    "errors": [str(exc)[:300]],
+                    "operator_action": "Inspect the exchange manually; trading remains blocked.",
+                }
+
         if auto_start:
-            self.start()
+            if self.recovery_required:
+                logger.critical(
+                    "Auto-start blocked: persisted trading state requires manual "
+                    "exchange reconciliation before the bot can run."
+                )
+            else:
+                self.start()
+
+    @staticmethod
+    def _resolve_state_file() -> Path:
+        override = os.environ.get("CRYPTOSCANNER_APPDATA")
+        base = Path(override) if override else Path(
+            os.environ.get("APPDATA") or Path.home()
+        )
+        return base / "CryptoScanner" / "trading_bot_state.json"
+
+    @staticmethod
+    def _json_default(value):
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if hasattr(value, "item"):
+            try:
+                return value.item()
+            except Exception:
+                pass
+        return str(value)
+
+    def _persist_state(self) -> None:
+        """Atomically persist bot exposure before allowing further lifecycle changes."""
+        state = {
+            "version": 1,
+            "updated_at": datetime.now().isoformat(),
+            "positions": self.positions,
+            "pending_orders": self.pending_orders,
+            "current_balance": self.current_balance,
+            "total_pnl": self.total_pnl,
+        }
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+            with temporary.open("w", encoding="utf-8") as handle:
+                json.dump(state, handle, ensure_ascii=False, default=self._json_default)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.state_file)
+        except (OSError, TypeError, ValueError) as exc:
+            self.recovery_required = True
+            logger.critical("Could not persist trading state safely: %s", exc)
+
+    def _load_persistent_state(self) -> None:
+        if not self.state_file.exists():
+            return
+        try:
+            with self.state_file.open("r", encoding="utf-8") as handle:
+                state = json.load(handle)
+            if state.get("version") != 1:
+                raise ValueError("Unsupported trading state version")
+            positions = state.get("positions", {})
+            pending = state.get("pending_orders", {})
+            if not isinstance(positions, dict) or not isinstance(pending, dict):
+                raise ValueError("Invalid persisted trading state")
+            self.positions = positions
+            self.pending_orders = pending
+            for order in self.pending_orders.values():
+                expires = order.get("expires_at")
+                if isinstance(expires, str):
+                    order["expires_at"] = datetime.fromisoformat(expires)
+            self.current_balance = float(state.get("current_balance", 0.0))
+            self.total_pnl = float(state.get("total_pnl", 0.0))
+            self.recovery_required = bool(self.positions or self.pending_orders)
+            if self.recovery_required:
+                logger.critical(
+                    "Recovered %d position(s) and %d pending item(s). "
+                    "Trading remains blocked until an operator reconciles the "
+                    "persisted state against the exchange.",
+                    len(self.positions), len(self.pending_orders),
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            self.recovery_required = True
+            logger.critical(
+                "Persisted trading state could not be read; refusing to trade: %s",
+                exc,
+            )
+
+    def _submit_order_with_intent(
+        self, symbol: str, side: str, quantity: float, intent: str
+    ):
+        """Persist an idempotent order intent before sending any exchange request."""
+        client_order_id = "cs-" + uuid.uuid4().hex[:24]
+        intent_key = f"{intent}-intent-{client_order_id}"
+        self.pending_orders[intent_key] = {
+            "symbol": symbol,
+            "side": side,
+            "requested_qty": float(quantity),
+            "client_order_id": client_order_id,
+            "status": "submitting",
+            "created_at": datetime.now().isoformat(),
+        }
+        self._persist_state()
+        if self.recovery_required:
+            self.pending_orders[intent_key]["status"] = "intent_persistence_failed"
+            raise RuntimeError(
+                "Could not durably persist the order intent; no exchange request was sent."
+            )
+        try:
+            result = self.exchange.place_order(
+                symbol=symbol,
+                side=side,
+                order_type="market",
+                quantity=quantity,
+                clientOrderId=client_order_id,
+            )
+        except Exception as exc:
+            self.pending_orders[intent_key]["status"] = "submission_unknown"
+            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            self.recovery_required = True
+            self._persist_state()
+            raise
+
+        self.pending_orders[intent_key]["status"] = "response_received"
+        self.pending_orders[intent_key]["order_id"] = result.get("order_id")
+        self.pending_orders[intent_key]["execution"] = {
+            key: result.get(key)
+            for key in ("status", "executed_qty", "executed_quantity", "executed_price")
+            if result.get(key) is not None
+        }
+        self._persist_state()
+        return result, intent_key
+
+    def _install_exchange_protection(self, symbol: str, position: Dict[str, Any]) -> None:
+        """Install and durably record exchange-side protection before normal operation."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance":
+            return
+        installer = getattr(self.exchange, "place_protective_oco", None)
+        if not callable(installer):
+            self.recovery_required = True
+            position["protection_status"] = "unsupported"
+            self._persist_state()
+            raise RuntimeError("Binance OCO protection adapter is unavailable; trading halted.")
+
+        client_id = "cs-oco-" + uuid.uuid4().hex[:20]
+        intent_key = f"protection-intent-{client_id}"
+        self.pending_orders[intent_key] = {
+            "symbol": symbol,
+            "side": "sell",
+            "client_order_id": client_id,
+            "status": "protection_submitting",
+            "created_at": datetime.now().isoformat(),
+            "kind": "binance_spot_oco",
+        }
+        position["protection_status"] = "submitting"
+        position["protection_client_order_id"] = client_id
+        self._persist_state()
+        if self.recovery_required:
+            self.pending_orders[intent_key]["status"] = "protection_intent_persistence_failed"
+            raise RuntimeError("Could not durably persist the OCO intent; no exchange request was sent.")
+        try:
+            result = installer(
+                symbol=symbol,
+                quantity=float(position["quantity"]),
+                stop_price=float(position["stop_loss"]),
+                take_profit_price=float(position["take_profit"]),
+                client_order_id=client_id,
+            )
+            list_id = result.get("order_list_id")
+            if not list_id:
+                raise RuntimeError("Binance did not confirm an OCO order-list ID.")
+        except Exception as exc:
+            self.pending_orders[intent_key]["status"] = "protection_submission_unknown"
+            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            position["protection_status"] = "unknown"
+            self.recovery_required = True
+            self._persist_state()
+            logger.critical(
+                "Exchange protection for %s is unconfirmed; new trading is blocked.",
+                symbol,
+            )
+            raise
+
+        position["protection_order_list_id"] = str(list_id)
+        position["protection_status"] = "active"
+        position["protection_confirmed_at"] = datetime.now().isoformat()
+        self.pending_orders.pop(intent_key, None)
+        self._persist_state()
+        logger.info("Binance OCO protection confirmed for %s (list %s).", symbol, list_id)
 
     def _init_exchange(self) -> None:
         exchange_id = (
@@ -187,6 +391,20 @@ class TradingBot:
                 fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
             )
         else:
+            # Real-money execution is intentionally blocked until durable
+            # position recovery, exchange-native protective orders, and startup
+            # reconciliation are implemented and covered by integration tests.
+            if not bool(getattr(self.config, "testnet", False)):
+                raise RuntimeError(
+                    "Live trading is disabled: durable position recovery, "
+                    "exchange-side stop protection, and exchange reconciliation "
+                    "are not yet implemented. Use the simulator or exchange testnet."
+                )
+            if exchange_id != "binance":
+                raise RuntimeError(
+                    "Exchange testnet trading is currently restricted to Binance Spot "
+                    "because native protective OCO orders are only implemented there."
+                )
             from .exchange_ccxt import CCXTClient
             self.exchange = CCXTClient(
                 exchange_id = exchange_id,
@@ -210,6 +428,11 @@ class TradingBot:
 
     def start(self) -> None:
         with self.lock:
+            if self.recovery_required:
+                raise RuntimeError(
+                    "Trading is blocked until persisted positions/orders are "
+                    "manually reconciled against the exchange."
+                )
             if self.running:
                 return
             self._stop_event.clear()
@@ -234,10 +457,20 @@ class TradingBot:
             and self.thread != threading.current_thread()
         ):
             self.thread.join(timeout=10)
+        # Never discard exchange-related state on stop. Positions may still be
+        # open on the exchange; clearing this cache would make them invisible.
         with self.lock:
-            self.positions.clear()
-            self.pending_orders.clear()
+            open_positions = len(self.positions)
+            pending = len(self.pending_orders)
             self._last_entry_attempt_ts.clear()
+        self._persist_state()
+        if open_positions or pending:
+            logger.critical(
+                "Bot stopped with %d tracked position(s) and %d pending order(s). "
+                "They were retained in memory; verify/reconcile them on the exchange. "
+                "Do not assume they were closed.",
+                open_positions, pending,
+            )
         logger.info("⏹️ SmartBot Engine Stopped")
 
     def get_status(self) -> Dict[str, Any]:
@@ -249,7 +482,230 @@ class TradingBot:
                 "total_pnl":       self.total_pnl,
                 "open_count":      len(self.positions),
                 "pending_count":   len(self.pending_orders),
+                "recovery_required": self.recovery_required,
+                "state_file": str(self.state_file),
+                "recovery_report_available": self.recovery_report is not None,
+                "recovery_report_complete": (
+                    bool(self.recovery_report.get("complete"))
+                    if self.recovery_report else False
+                ),
             }
+
+    def inspect_recovery(self) -> Dict[str, Any]:
+        """
+        Read-only reconciliation snapshot. This method never clears local state,
+        cancels orders, or resumes trading. An operator must decide what each
+        exchange-side order/fill represents before exposure can be changed.
+        """
+        if not self.recovery_required:
+            report = {
+                "complete": True,
+                "recovery_required": False,
+                "automatic_clear": False,
+                "positions": [],
+                "pending_orders": [],
+                "errors": [],
+            }
+            self.recovery_report = report
+            return report
+
+        errors: List[str] = []
+        balances: Dict[str, float] = {}
+        open_orders: List[Dict[str, Any]] = []
+        history: List[Dict[str, Any]] = []
+
+        try:
+            balances = self.exchange.get_balances()
+        except Exception as exc:
+            errors.append(f"Balance query failed: {str(exc)[:200]}")
+
+        try:
+            open_orders = self.exchange.get_open_orders()
+        except Exception as exc:
+            errors.append(f"Open-order query failed: {str(exc)[:200]}")
+
+        symbols = sorted(
+            {
+                str(item.get("symbol"))
+                for item in self.pending_orders.values()
+                if item.get("symbol")
+            }
+            | {str(symbol) for symbol in self.positions}
+        )
+        for symbol in symbols:
+            try:
+                history.extend(self.exchange.get_order_history(symbol, limit=100))
+            except Exception as exc:
+                errors.append(
+                    f"Order history query failed for {symbol}: {str(exc)[:200]}"
+                )
+
+        protective_lists: List[Dict[str, Any]] = []
+        protective_lists_available = True
+        if str(getattr(self.config, "exchange", "")).lower() == "binance":
+            try:
+                protective_lists = self.exchange.get_open_protective_ocos()
+            except Exception as exc:
+                protective_lists_available = False
+                errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
+
+        known_orders = list(open_orders) + list(history)
+        pending_report: List[Dict[str, Any]] = []
+        for key, item in self.pending_orders.items():
+            client_id = str(item.get("client_order_id") or "")
+            order_id = str(item.get("order_id") or "")
+            matches = []
+            for order in known_orders:
+                raw = order.get("raw") or {}
+                raw_info = raw.get("info") if isinstance(raw, dict) else {}
+                raw_info = raw_info if isinstance(raw_info, dict) else {}
+                candidate_client = str(
+                    order.get("client_order_id")
+                    or raw.get("clientOrderId")
+                    or raw_info.get("clientOrderId")
+                    or raw_info.get("clientOrderID")
+                    or ""
+                )
+                candidate_id = str(order.get("order_id") or "")
+                if (client_id and candidate_client == client_id) or (
+                    order_id and candidate_id == order_id
+                ):
+                    matches.append(order)
+
+            if not matches and order_id:
+                try:
+                    status_order = self.exchange.get_order_status(
+                        str(item.get("symbol") or ""), order_id
+                    )
+                    if status_order:
+                        matches.append(status_order)
+                except Exception as exc:
+                    errors.append(
+                        f"Order-status query failed for {item.get('symbol')}: {str(exc)[:200]}"
+                    )
+
+            if len(matches) == 1:
+                matched = matches[0]
+                pending_report.append({
+                    "local_key": key,
+                    "match": "exact_exchange_order_match",
+                    "order_id": matched.get("order_id"),
+                    "client_order_id": client_id or None,
+                    "symbol": matched.get("symbol") or item.get("symbol"),
+                    "side": matched.get("side") or item.get("side"),
+                    "status": matched.get("status"),
+                    "executed_qty": matched.get("executed_qty"),
+                    "executed_price": matched.get("executed_price"),
+                })
+            elif len(matches) > 1:
+                pending_report.append({
+                    "local_key": key,
+                    "match": "ambiguous_multiple_exchange_orders",
+                    "match_count": len(matches),
+                })
+            else:
+                pending_report.append({
+                    "local_key": key,
+                    "match": "not_found_in_returned_orders",
+                    "symbol": item.get("symbol"),
+                    "client_order_id": client_id or None,
+                    "order_id": order_id or None,
+                })
+
+        position_report: List[Dict[str, Any]] = []
+        quote = str(getattr(self.config, "quote_currency", "USDT")).upper()
+        for symbol, position in self.positions.items():
+            base = str(symbol).split("/", 1)[0].split(":", 1)[0].upper()
+            position_report.append({
+                "symbol": symbol,
+                "local_quantity": position.get("quantity"),
+                "exchange_free_base_balance": balances.get(base),
+                "base_asset": base,
+                "balance_is_attributable_to_bot": False,
+                "note": (
+                    "Spot balances may include manually held assets or other strategies; "
+                    "a balance match does not prove ownership or trade attribution."
+                ),
+            })
+
+        report = {
+            "checked_at": datetime.now().isoformat(),
+            "complete": not errors,
+            "recovery_required": True,
+            "automatic_clear": False,
+            "balances_available": not any(e.startswith("Balance query") for e in errors),
+            "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
+            "protective_order_lists_available": protective_lists_available,
+            "open_protective_order_lists": protective_lists,
+            "order_history_symbols_checked": symbols,
+            "pending_orders": pending_report,
+            "positions": position_report,
+            "open_protective_order_candidates": [
+                {
+                    "symbol": order.get("symbol"),
+                    "side": order.get("side"),
+                    "type": order.get("type"),
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                }
+                for order in open_orders
+                if any(token in str(order.get("type") or "").lower()
+                       for token in ("stop", "trigger", "take_profit"))
+            ],
+            "errors": errors,
+            "operator_action": (
+                "Compare each order and fill with the exchange UI, verify remaining "
+                "base-asset exposure and protective orders, then document the decision. "
+                "This report is read-only and never unlocks trading."
+            ),
+            "quote_currency": quote,
+        }
+        self.recovery_report = report
+        return report
+
+    def record_recovery_review(self, operator: str, notes: str) -> Dict[str, Any]:
+        """
+        Append an operator review record without changing trading state.
+        A review is an audit event, never an authorization to resume trading.
+        """
+        operator = str(operator or "").strip()
+        notes = str(notes or "").strip()
+        if not operator or not notes:
+            raise ValueError("Operator identity and review notes are required.")
+        if self.recovery_report is None:
+            raise RuntimeError("Run exchange recovery inspection before recording a review.")
+
+        report_json = json.dumps(
+            self.recovery_report,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=self._json_default,
+        )
+        record = {
+            "reviewed_at": datetime.now().isoformat(),
+            "operator": operator[:120],
+            "notes": notes[:2000],
+            "report_sha256": hashlib.sha256(report_json.encode("utf-8")).hexdigest(),
+            "report_complete": bool(self.recovery_report.get("complete")),
+            "pending_order_count": len(self.recovery_report.get("pending_orders", [])),
+            "position_count": len(self.recovery_report.get("positions", [])),
+            "trading_unlocked": False,
+        }
+        audit_file = self.state_file.with_name("trading_recovery_audit.jsonl")
+        try:
+            audit_file.parent.mkdir(parents=True, exist_ok=True)
+            with audit_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise RuntimeError(f"Could not persist recovery review audit: {exc}") from exc
+
+        logger.warning(
+            "Recovery review recorded by %s; trading remains blocked.",
+            operator,
+        )
+        return {"audit_file": str(audit_file), **record}
 
     # ──────────────────────────────────────────────────────────────────
     # Main Loop
@@ -266,6 +722,10 @@ class TradingBot:
 
     def _run_loop(self) -> None:
         while self.running and not self._stop_event.is_set():
+            if self.recovery_required:
+                logger.critical("Trading loop halted: unresolved persisted execution state.")
+                self.running = False
+                break
             try:
                 # شبیه‌ساز را جلو ببر (time-aware)
                 if hasattr(self.exchange, "update_prices"):
@@ -396,6 +856,9 @@ class TradingBot:
                                 if new_sl > pos["stop_loss"]:
                                     pos["stop_loss"] = new_sl
 
+                # Persist trailing-stop / break-even changes every monitoring pass.
+                self._persist_state()
+
                 # ── SL / TP ───────────────────────────────────────
                 if (side == "long" and current_price <= pos["stop_loss"]) or (
                     side == "short" and current_price >= pos["stop_loss"]
@@ -422,21 +885,69 @@ class TradingBot:
         logger.info(
             "📉 Closing %s on %s (%s)", pos["side"].upper(), symbol, reason
         )
+        protection_id = pos.get("protection_order_list_id")
+        if protection_id:
+            cancel_protection = getattr(self.exchange, "cancel_protective_oco", None)
+            if not callable(cancel_protection):
+                self.recovery_required = True
+                pos["protection_status"] = "cancel_unsupported"
+                self._persist_state()
+                logger.critical("Cannot safely close %s: OCO cancellation is unsupported.", symbol)
+                return
+            try:
+                cancel_protection(symbol, str(protection_id))
+                pos["protection_status"] = "cancelled_for_manual_close"
+                pos.pop("protection_order_list_id", None)
+                self._persist_state()
+            except Exception as exc:
+                self.recovery_required = True
+                pos["protection_status"] = "cancel_unknown"
+                pos["protection_error"] = str(exc)[:300]
+                self._persist_state()
+                logger.critical(
+                    "OCO cancellation for %s is uncertain; refusing a second sell order.",
+                    symbol,
+                )
+                return
         try:
-            order = self.exchange.place_order(
-                symbol=symbol, side=exchange_side,
-                order_type="market", quantity=qty,
+            order, intent_key = self._submit_order_with_intent(
+                symbol, exchange_side, qty, "close"
             )
         except Exception as e:
             logger.error("Failed to close position for %s: %s", symbol, e)
             return
 
-        exit_price = float(order.get("executed_price") or pos["entry_price"])
+        executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
+        exit_price = float(order.get("executed_price") or 0.0)
+        if (
+            executed_qty <= 0
+            or exit_price <= 0
+            or executed_qty > float(qty) * 1.000001
+        ):
+            self.recovery_required = True
+            with self.lock:
+                pos["close_order_uncertain"] = {
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                    "requested_qty": float(qty),
+                    "executed_qty": executed_qty,
+                    "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
+                }
+                if intent_key in self.pending_orders:
+                    self.pending_orders[intent_key]["status"] = "execution_unknown"
+            self._persist_state()
+            logger.critical(
+                "Close result for %s is uncertain (order=%s); retaining local "
+                "position and blocking further trading pending reconciliation.",
+                symbol, order.get("order_id"),
+            )
+            return
 
-        # v3.3: کارمزد هر دو طرف معامله
-        entry_fee  = pos["entry_price"] * qty * fee_rate
-        exit_fee   = exit_price         * qty * fee_rate
-        gross_pnl  = (
+        qty = executed_qty
+        # Calculate realized PnL only from the quantity the exchange confirms.
+        entry_fee = float(pos["entry_price"]) * qty * fee_rate
+        exit_fee = exit_price * qty * fee_rate
+        gross_pnl = (
             (exit_price - pos["entry_price"]) * qty
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) * qty
@@ -447,10 +958,27 @@ class TradingBot:
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
         )
+        fully_closed = executed_qty + 1e-12 >= float(pos["quantity"])
+        if not fully_closed:
+            pos["quantity"] = float(pos["quantity"]) - executed_qty
+            pos["close_order_uncertain"] = {
+                "order_id": order.get("order_id"),
+                "status": order.get("status"),
+                "requested_qty": float(qty),
+                "executed_qty": executed_qty,
+                "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
+            }
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_close_review"
+            self.recovery_required = True
+        else:
+            with self.lock:
+                self.positions.pop(symbol, None)
+                self.pending_orders.pop(intent_key, None)
 
         with self.lock:
             self.total_pnl += net_pnl
-            self.positions.pop(symbol, None)
+            self._persist_state()
 
         icon = "✅" if net_pnl > 0 else "❌"
         logger.info(
@@ -484,8 +1012,9 @@ class TradingBot:
             self.trade_log_file,
         )
 
-        # AI: ثبت خروج
-        if self.learning_enabled and self.learner:
+        # A partial close requires operator reconciliation; do not mark the
+        # entire learner trade as completed.
+        if fully_closed and self.learning_enabled and self.learner:
             trade_id = pos.get("trade_id", "")
             if trade_id:
                 try:
@@ -507,6 +1036,7 @@ class TradingBot:
             if now >= order["expires_at"]:
                 logger.info("Pending order expired for %s", order["symbol"])
                 del self.pending_orders[order_id]
+                self._persist_state()
                 # کول‌داون invalidation
                 cd_min = int(
                     getattr(self.config, "cooldown_after_invalidation_min", 0)
@@ -537,12 +1067,14 @@ class TradingBot:
                 )
                 self._execute_confirmed_order(order, cur_price)
                 del self.pending_orders[order_id]
+                self._persist_state()
 
             elif cur_price <= inval_price:
                 logger.info(
                     "❌ Invalidating pending order for %s", order["symbol"]
                 )
                 del self.pending_orders[order_id]
+                self._persist_state()
                 cd_min = int(
                     getattr(self.config, "cooldown_after_invalidation_min", 0)
                 )
@@ -577,9 +1109,8 @@ class TradingBot:
             return
 
         try:
-            self.exchange.place_order(
-                symbol=order["symbol"], side="buy",
-                order_type="market", quantity=qty,
+            execution, intent_key = self._submit_order_with_intent(
+                order["symbol"], "buy", qty, "confirmed-entry"
             )
         except Exception as e:
             logger.error(
@@ -588,8 +1119,40 @@ class TradingBot:
             )
             return
 
+        filled_qty = float(
+            execution.get("executed_qty") or execution.get("executed_quantity") or 0.0
+        )
+        fill_price = float(execution.get("executed_price") or 0.0)
+        if filled_qty <= 0 or fill_price <= 0:
+            self.recovery_required = True
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "execution_unknown"
+            self._persist_state()
+            logger.critical(
+                "Confirmed entry %s has no verifiable fill; trading blocked for reconciliation.",
+                order["symbol"],
+            )
+            return
+        if filled_qty > qty * 1.000001:
+            self.recovery_required = True
+            self._persist_state()
+            logger.critical("Exchange reported an impossible fill quantity for %s.", order["symbol"])
+            return
+        if filled_qty + 1e-12 < qty or str(execution.get("status") or "").lower() not in ("closed", "filled"):
+            self.recovery_required = True
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_fill_review"
+            logger.critical(
+                "Entry %s is partial or unconfirmed; only the confirmed fill is tracked "
+                "and new trading is blocked pending reconciliation.", order["symbol"],
+            )
+        qty = filled_qty
+        current_price = fill_price
+
         trade_id = str(uuid.uuid4())
         with self.lock:
+            if not self.recovery_required:
+                self.pending_orders.pop(intent_key, None)
             self.positions[order["symbol"]] = {
                 "trade_id":            trade_id,
                 "side":                "long",
@@ -604,6 +1167,17 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            self._persist_state()
+
+        # A fully filled Binance Spot entry is not considered operational until
+        # its exchange-native OCO protection is confirmed and persisted.
+        if not self.recovery_required:
+            try:
+                self._install_exchange_protection(
+                    order["symbol"], self.positions[order["symbol"]]
+                )
+            except Exception as exc:
+                logger.critical("Position %s remains under recovery lock: %s", order["symbol"], exc)
 
         log_trade(
             {
@@ -810,6 +1384,7 @@ class TradingBot:
                     order_id = str(uuid.uuid4())
                     with self.lock:
                         self.pending_orders[order_id] = order
+                        self._persist_state()
 
                     risk_dist   = abs(entry_price - sl)
                     reward_dist = abs(tp - entry_price)
@@ -883,19 +1458,35 @@ class TradingBot:
             return
 
         try:
-            order = self.exchange.place_order(
-                symbol=symbol, side="buy",
-                order_type="market", quantity=qty,
+            order, intent_key = self._submit_order_with_intent(
+                symbol, "buy", qty, "entry"
             )
         except Exception as e:
             logger.error("Order placement failed for %s: %s", symbol, e)
             return
 
-        executed_price = float(order.get("executed_price") or entry_price)
-        executed_qty   = float(order.get("executed_qty")   or qty)
+        executed_price = float(order.get("executed_price") or 0.0)
+        executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
+        if executed_price <= 0 or executed_qty <= 0 or executed_qty > qty * 1.000001:
+            self.recovery_required = True
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "execution_unknown"
+            self._persist_state()
+            logger.critical(
+                "Entry result for %s is not verifiable; trading blocked pending reconciliation.",
+                symbol,
+            )
+            return
+        if executed_qty + 1e-12 < qty or str(order.get("status") or "").lower() not in ("closed", "filled"):
+            self.recovery_required = True
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "partial_fill_review"
+            logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
         trade_id       = str(uuid.uuid4())
 
         with self.lock:
+            if not self.recovery_required:
+                self.pending_orders.pop(intent_key, None)
             self.positions[symbol] = {
                 "trade_id":            trade_id,
                 "side":                side,
@@ -910,6 +1501,7 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            self._persist_state()
 
         log_trade(
             {

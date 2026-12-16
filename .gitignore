@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Local credentials and private configuration
+secrets/
+*.key
+api_key.txt
+config.ini
+
+# Runtime state, market snapshots, caches and trading history
+data/*
+!data/.gitkeep
+*.sqlite
+*.db
+trade_history.json
+last_data.json
+bot_config.json
+
+# Logs and exports
+*.log
+*.xlsx
+*.csv
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
