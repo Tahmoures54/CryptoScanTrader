@@ -183,3 +183,77 @@ def test_order_submission_timeout_persists_unknown_intent_and_blocks_restart(tmp
     assert restored.recovery_required is True
     with pytest.raises(RuntimeError, match="manually reconciled"):
         restored.start()
+
+
+def test_recovery_inspection_matches_client_order_id_without_unlocking(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.2, "entry_price": 50000}}
+    bot.pending_orders = {
+        "entry-intent-cs-abc": {
+            "symbol": "ETH/USDT",
+            "side": "buy",
+            "client_order_id": "cs-abc",
+            "status": "submission_unknown",
+        }
+    }
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balances.return_value = {"BTC": 0.2, "USDT": 100.0}
+    bot.exchange.get_open_orders.return_value = [{
+        "order_id": "exchange-1",
+        "client_order_id": "cs-abc",
+        "symbol": "ETH/USDT",
+        "side": "buy",
+        "status": "open",
+        "executed_qty": 0.0,
+        "type": "limit",
+    }]
+    bot.exchange.get_order_history.return_value = []
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is True
+    assert report["pending_orders"][0]["match"] == "exact_exchange_order_match"
+    assert report["positions"][0]["balance_is_attributable_to_bot"] is False
+    assert report["automatic_clear"] is False
+    assert bot.recovery_required is True
+
+
+def test_recovery_inspection_fails_closed_when_history_unavailable(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.pending_orders = {
+        "entry-1": {"symbol": "BTC/USDT", "client_order_id": "cs-1"}
+    }
+    bot.positions = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balances.return_value = {"USDT": 100.0}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.side_effect = RuntimeError("history unavailable")
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["errors"]
+    assert bot.recovery_required is True
+    assert report["automatic_clear"] is False
+
+
+def test_recovery_report_does_not_infer_position_ownership_from_balance(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.1}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balances.return_value = {"BTC": 0.1}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+
+    report = bot.inspect_recovery()
+
+    assert report["positions"][0]["exchange_free_base_balance"] == 0.1
+    assert report["positions"][0]["balance_is_attributable_to_bot"] is False
+    assert bot.recovery_required is True
