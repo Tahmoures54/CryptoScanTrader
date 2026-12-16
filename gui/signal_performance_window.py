@@ -508,6 +508,12 @@ class SignalPerformanceWindow(tk.Toplevel):
 
         self.run_btn = tk.Button(act, text="🚀 Run Backtest", font=T.font(weight="bold"), bg=T.PRIMARY, fg="white", cursor="hand2", padx=20, pady=5, bd=0, command=self.start_backtest)
         self.run_btn.pack(side="left", padx=(0, T.PAD_MD))
+        tk.Button(
+            act, text="🧪 Strategy Research Lab",
+            font=T.font(size=T.FONT_SM), bg=T.INFO, fg="white",
+            cursor="hand2", padx=T.PAD_LG, pady=5, bd=0,
+            command=self._open_strategy_lab,
+        ).pack(side="left", padx=(0, T.PAD_MD))
 
         tk.Button(act, text="📤 Export Results", font=T.font(size=T.FONT_SM), bg=T.SUCCESS, fg="white", cursor="hand2", padx=T.PAD_LG, pady=5, bd=0, command=self._export_hist_csv).pack(side="left")
 
@@ -584,78 +590,47 @@ class SignalPerformanceWindow(tk.Toplevel):
         threading.Thread(target=self._run_hist_worker, args=(df, params), daemon=True).start()
 
     def _run_hist_worker(self, df: pd.DataFrame, params: Dict[str, Any]) -> None:
-        import time
-        time.sleep(0.3)
         try:
-            if not _HAS_BACKTEST:
-                self._run_mock_backtest(df, params)
-            else:
-                cfg = BacktestConfig(
-                    initial_capital=params["capital"],
-                    trade_size_usd=params["size"],
-                    stop_loss_pct=params["sl"],
-                    take_profit_pct=params["tp"],
-                    strategy=params["strategy"],
-                    market_condition=params["trend"],
-                    trailing_stop=params["trailing"],
-                )
-                res = Backtester(cfg).run(df, "ALL")
-                self._last_hist_trades = res.trades
-                wr  = _safe_pnl(getattr(res, "win_rate",   0)) or 0.0
-                pnl = _safe_pnl(getattr(res, "total_pnl_usd", 0)) or 0.0
-                self.after(0, lambda: self._log(f"Win Rate : {wr:.2f}%\nNet PnL  : ${pnl:.2f}\n\n", "header"))
-                for idx, t in enumerate(res.trades, 1):
-                    t_pnl = _safe_pnl(t.get("pnl_usd")) or 0.0
-                    tg    = "profit" if t_pnl >= 0 else "loss"
-                    self.after(0, lambda i=idx, tr=t, tg_=tg: self.hist_tree.insert(
-                        "", "end",
-                        values=(
-                            i, tr.get("time", ""), tr.get("type", ""),
-                            _fmt_price(tr.get("entry")), _fmt_price(tr.get("exit")),
-                            f"{_safe_pnl(tr.get('size')) or 0:.2f}",
-                            f"{_safe_pnl(tr.get('pnl_usd')) or 0:.2f}",
-                            _fmt_pnl(tr.get("pnl_pct")),
-                        ),
-                        tags=(tg_,),
-                    ))
+            from backtesting.strategy_research import ResearchConfig, run_strategy_backtest
+            cfg = ResearchConfig(
+                symbol=str(getattr(self.main_app, "selected_symbol", "BTC/USDT") or "BTC/USDT"),
+                timeframe=str(getattr(self.main_app, "timeframe", "1h") or "1h"),
+                days=180,
+                initial_capital=params["capital"],
+                position_size_pct=min(100.0, params["size"] / params["capital"] * 100.0),
+                commission_pct=0.1,
+                slippage_pct=0.05,
+                stop_loss_pct=params["sl"],
+                take_profit_pct=params["tp"],
+            )
+            result = run_strategy_backtest(df.copy(), cfg, strategy=params["strategy"])
+            self._last_hist_trades = result.trades
+            self.after(0, lambda: self._log(
+                f"Strategy : {result.strategy}\\n"
+                f"Net PnL  : ${result.net_pnl:.2f} ({result.net_return_pct:.2f}%)\\n"
+                f"Win Rate : {result.win_rate_pct:.2f}%\\n"
+                f"Trades   : {result.total_trades}\\n"
+                f"Max DD   : {result.max_drawdown_pct:.2f}%\\n"
+                f"Fees     : ${result.fees_paid:.2f}\\n\\n", "header"
+            ))
+            for idx, trade in enumerate(result.trades, 1):
+                tag = "profit" if trade["net_pnl"] >= 0 else "loss"
+                self.after(0, lambda i=idx, tr=trade, tg=tag: self.hist_tree.insert(
+                    "", "end",
+                    values=(i, tr["entry_time"], tr["side"],
+                            _fmt_price(tr["entry_price"]), _fmt_price(tr["exit_price"]),
+                            f'{tr["notional"]:.2f}', f'{tr["net_pnl"]:.2f}',
+                            _fmt_pnl(tr["net_return_pct"])),
+                    tags=(tg,),
+                ))
         except Exception as exc:
-            logger.error(f"Backtest worker error: {exc}", exc_info=True)
-            self.after(0, lambda: self._log(f"Error: {exc}\n", "error"))
+            logger.error("Historical backtest failed: %s", exc, exc_info=True)
+            self.after(0, lambda: self._log(
+                f"Backtest failed: {exc}\\nNo simulated or random results were generated.\\n", "error"
+            ))
         finally:
             if self.winfo_exists():
                 self.after(0, lambda: self.run_btn.config(state="normal", text="🚀 Run Backtest"))
-
-    def _run_mock_backtest(self, df: pd.DataFrame, params: Dict[str, Any]) -> None:
-        self.after(0, lambda: self._log("⚠️  Simulation Mode — backtest engine not found.\n", "warn"))
-        import random
-        random.seed(42)
-        total_pnl = 0.0
-        self._last_hist_trades = []
-        for i in range(15):
-            pnl_pct = random.uniform(-params["sl"] / 100, params["tp"] / 100)
-            pnl_usd = params["size"] * pnl_pct
-            total_pnl += pnl_usd
-            trade = {
-                "time":    f"Day {i + 1}",
-                "type":    "LONG",
-                "entry":   100.0,
-                "exit":    100.0 * (1 + pnl_pct),
-                "size":    params["size"],
-                "pnl_usd": pnl_usd,
-                "pnl_pct": pnl_pct * 100,
-            }
-            self._last_hist_trades.append(trade)
-            tg = "profit" if pnl_usd >= 0 else "loss"
-            self.after(0, lambda idx=i, t=trade, tag=tg: self.hist_tree.insert(
-                "", "end",
-                values=(
-                    idx + 1, t["time"], t["type"],
-                    _fmt_price(t["entry"]), _fmt_price(t["exit"]),
-                    f"{t['size']:.2f}", f"{t['pnl_usd']:.2f}", _fmt_pnl(t["pnl_pct"]),
-                ),
-                tags=(tag,),
-            ))
-        self.after(0, lambda: self._log(f"\nSimulation Done.\nTotal P&L : ${total_pnl:.2f}\n", "header"))
 
     def _export_hist_csv(self) -> None:
         if not self._last_hist_trades:
