@@ -460,6 +460,9 @@ class CryptoScannerApp:
                 else:
                     df["Risk"] = "N/A"
 
+                # Preserve source diagnostics if later enrichment returns a new DataFrame.
+                df.attrs["data_sources"] = source_info
+
                 btc_row = df[df["Symbol"] == "BTC"]
                 btc_price = float(btc_row.iloc[0]["Price"]) if not btc_row.empty else None
 
@@ -1051,10 +1054,10 @@ class CryptoScannerApp:
 
     def on_api_source_change(self, _=None):
         source = self.api_source_var.get()
-        if source == "Binance":
+        if source in ("Binance", "Auto (Recommended)", "CoinMarketCap"):
             self.cnt_entry.delete(0, tk.END)
             self.cnt_entry.insert(0, "1000")
-        elif source == "CoinMarketCap":
+        elif source == "CoinGecko":
             self.cnt_entry.delete(0, tk.END)
             self.cnt_entry.insert(0, "1000")
         else:
