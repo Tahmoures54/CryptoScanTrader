@@ -482,8 +482,8 @@ def walk_forward_validate(
     if test_bars < 10:
         raise ValueError("test_bars must be at least 10.")
     step = test_bars if step_bars is None else step_bars
-    if step < 1:
-        raise ValueError("step_bars must be positive.")
+    if step < test_bars:
+        raise ValueError("step_bars must be at least test_bars to prevent overlapping holdout windows.")
     warmup = max(config.warmup_bars, 220)
     folds = []
     test_start = warmup
@@ -494,7 +494,7 @@ def walk_forward_validate(
         result = run_strategy_backtest(fold_frame, fold_config, strategy, custom_strategy)
         folds.append({
             "fold": fold_number,
-            "train_start": str(fold_frame.iloc[0]["timestamp"]),
+            "warmup_start": str(fold_frame.iloc[0]["timestamp"]),
             "test_start": str(fold_frame.iloc[warmup]["timestamp"]),
             "test_end": str(fold_frame.iloc[-1]["timestamp"]),
             "test_bars": test_bars,
