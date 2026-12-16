@@ -505,3 +505,62 @@ def test_missing_actual_commission_blocks_pnl_estimation(tmp_path):
         item["status"] == "fee_reconciliation_required"
         for item in bot.pending_orders.values()
     )
+
+
+
+def test_native_oco_exit_records_net_pnl_using_actual_commissions(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.5,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.05,
+            "trade_id": "oco-fee-trade",
+        }
+    }
+    bot.pending_orders = {
+        "oco-1": {"kind": "binance_spot_oco", "symbol": "BTC/USDT"}
+    }
+
+    with patch("trading.trader.log_trade"):
+        bot._finalize_exchange_protective_fill(
+            "BTC/USDT",
+            bot.positions["BTC/USDT"],
+            executed_qty=0.5,
+            exit_price=110.0,
+            exchange_fee={"cost": 0.055, "currency": "USDT"},
+        )
+
+    assert bot.total_pnl == pytest.approx(17.395)
+    assert "BTC/USDT" not in bot.positions
+    assert bot.pending_orders == {}
+    assert bot.recovery_required is False
+
+
+def test_native_oco_exit_without_reported_fee_keeps_recovery_lock(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.5,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.05,
+        }
+    }
+
+    bot._finalize_exchange_protective_fill(
+        "BTC/USDT",
+        bot.positions["BTC/USDT"],
+        executed_qty=0.5,
+        exit_price=110.0,
+        exchange_fee=None,
+    )
+
+    assert bot.total_pnl == 12.5
+    assert "BTC/USDT" in bot.positions
+    assert bot.positions["BTC/USDT"]["protection_status"] == "fee_reconciliation_required"
+    assert bot.recovery_required is True
