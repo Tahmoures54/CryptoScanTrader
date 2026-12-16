@@ -409,7 +409,7 @@ class OpportunityLearning:
                     continue
                 verified = trade.get("exchange_verified") is True
                 net_confirmed = trade.get("pnl_is_net") is True
-                if (not exchange or not trade_id or not symbol or side not in ("long", "short")
+                if (exchange != "binance" or not trade_id or not symbol or side not in ("long", "short")
                         or status != "closed" or not verified or not net_confirmed
                         or entry is None or entry <= 0 or exit_price is None or exit_price <= 0
                         or net is None or exit_time < entry_time):
@@ -425,12 +425,22 @@ class OpportunityLearning:
                     indicators = {}
                 opportunity_id = str(trade.get("opportunity_id") or "").strip() or None
                 if opportunity_id:
-                    exists = conn.execute(
-                        "SELECT 1 FROM opportunities WHERE opportunity_id=?", (opportunity_id,)
+                    linked = conn.execute(
+                        "SELECT features_json FROM opportunities WHERE opportunity_id=?", (opportunity_id,)
                     ).fetchone()
-                    if not exists:
+                    if not linked:
                         result["rejected"] += 1
                         continue
+                    # Preserve the exact point-in-time scanner snapshot for a linked trade.
+                    try:
+                        indicators = json.loads(linked["features_json"])
+                    except (TypeError, ValueError):
+                        result["rejected"] += 1
+                        continue
+                feature_snapshot = _features(indicators, side)
+                if sum(value is not None for key, value in feature_snapshot.items() if key != "is_short") < 3:
+                    result["rejected"] += 1
+                    continue
                 outcome = "win" if net > 0.25 else "loss" if net < -0.25 else "breakeven"
                 cursor = conn.execute(
                     "INSERT OR IGNORE INTO real_trade_labels "
@@ -440,7 +450,7 @@ class OpportunityLearning:
                     (exchange,trade_id,opportunity_id,symbol,side,
                      entry_time.isoformat(timespec="seconds"),exit_time.isoformat(timespec="seconds"),
                      entry,exit_price,round(net,5),outcome,
-                     json.dumps(_features(indicators,side),allow_nan=False),
+                     json.dumps(feature_snapshot,allow_nan=False),
                      datetime.now().isoformat(timespec="seconds")),
                 )
                 if cursor.rowcount:
