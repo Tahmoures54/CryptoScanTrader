@@ -43,7 +43,7 @@ The simulator is the recommended default. Exchange testnet mode can be used for 
 
 Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Durable position recovery, exchange-native protective orders, and startup reconciliation are not yet implemented and tested together. Use the simulator or exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
 
-The legacy signal-tracker test files currently contain known stale fixtures and behavior expectations. The supported regression suite runs as a blocking CI job; the complete legacy suite remains visible in a separate non-blocking job until those tests are repaired. A non-blocking job failure is not a passing test result.
+CI runs the supported regression matrix on Python 3.10 and 3.11 and the complete test suite as a required blocking job on Python 3.11.
 
 ## Tests
 
