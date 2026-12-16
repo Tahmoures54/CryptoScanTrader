@@ -467,6 +467,10 @@ def _validate_tx_response(
     if resp.get("contractRet") != "SUCCESS":
         return False, f"Transaction failed: {resp.get('contractRet', 'UNKNOWN')}"
 
+    confirmations = resp.get("confirmations")
+    if isinstance(confirmations, bool) or not isinstance(confirmations, int) or confirmations < 1:
+        return False, "Transaction confirmation count is missing or invalid."
+
     # TronScan documents the sender at the top level using camelCase.
     if not isinstance(resp.get("ownerAddress"), str) or not resp["ownerAddress"]:
         return False, "Transaction sender (ownerAddress) is missing."
@@ -505,6 +509,10 @@ def _validate_tx_response(
         if event.get("contract_address") != USDT_TOKEN_ID:
             continue
         if event.get("symbol") != "USDT":
+            continue
+        if event.get("type") != "Transfer":
+            continue
+        if event.get("tokenType") not in (None, "trc20"):
             continue
         if event.get("to_address") != WALLET_ADDRESS:
             continue
