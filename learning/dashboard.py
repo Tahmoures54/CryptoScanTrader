@@ -314,8 +314,8 @@ class LearningDashboard:
                 self.window.after(0, lambda: self._finish_opportunity_training(result))
             except Exception as exc:
                 logger.exception("Opportunity model training failed")
-                self.window.after(0, lambda: self._finish_opportunity_training(
-                    {"trained": False, "reason": str(exc)}
+                self.window.after(0, lambda error=str(exc): self._finish_opportunity_training(
+                    {"trained": False, "reason": error}
                 ))
         threading.Thread(target=worker, daemon=True).start()
 
