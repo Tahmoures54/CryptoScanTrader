@@ -16,6 +16,7 @@ def _response(tx_hash, months=1, **overrides):
         "confirmed": True,
         "revert": False,
         "contractRet": "SUCCESS",
+        "confirmations": 1,
         "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
         "trc20TransferInfo": [{
             "from_address": "TTestSenderAddress",
@@ -25,6 +26,7 @@ def _response(tx_hash, months=1, **overrides):
             "decimals": 6,
             "symbol": "USDT",
             "type": "Transfer",
+            "tokenType": "trc20",
             "status": 0,
         }],
         # These decoded call fields must never be treated as proof of payment.
@@ -81,6 +83,8 @@ def test_payment_verifier_accepts_documented_successful_transfer(monkeypatch, mo
     ({}, {"status": None}),
     ({}, {"contract_address": "TWrongToken"}),
     ({}, {"symbol": "OTHER"}),
+    ({}, {"type": "Approval"}),
+    ({}, {"tokenType": "trc10"}),
     ({}, {"to_address": "TWrongRecipient"}),
     ({}, {"decimals": 18}),
     ({}, {"amount_str": "not-a-number"}),
@@ -162,3 +166,25 @@ def test_payment_verifier_requires_valid_hash_and_network_fetcher():
     )
     assert not ok
     assert error == "No network function provided."
+
+
+def test_tronscan_client_uses_documented_mainnet_host_and_api_key_header(monkeypatch):
+    from api.api_tronscan import TronscanClient
+
+    client = TronscanClient(api_key="test-tronscan-key")
+    captured = {}
+
+    def fake_request(url, params=None, headers=None, **kwargs):
+        captured.update(url=url, params=params, headers=headers, kwargs=kwargs)
+        return {"hash": "f" * 64}
+
+    monkeypatch.setattr(client, "_request", fake_request)
+    tx_hash = "f" * 64
+    result = client.get_transaction(tx_hash)
+
+    assert result == {"hash": tx_hash}
+    assert captured["url"] == "https://apilist.tronscanapi.com/api/transaction-info"
+    assert captured["params"] == {"hash": tx_hash}
+    assert client.auth_method == "api_key"
+    assert client.auth_header == "TRON-PRO-API-KEY"
+    assert client.api_key == "test-tronscan-key"
