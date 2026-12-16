@@ -167,3 +167,69 @@ def test_paper_rejection_reason_is_attached_to_unexecuted_signal(tmp_path):
     assert updated == 1
     item = service.get_recent_opportunities(1)[0]
     assert item["execution_reason"] == "below_minimum_volume"
+
+
+def test_end_to_end_paper_pipeline_preserves_rejection_and_realized_paper_result(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    start = datetime.now().replace(microsecond=0)
+
+    # Scanner observation happens before the paper engine records its decision.
+    observed = service.observe_market([_row()], observed_at=start)
+    assert observed["new_signals"] == 1
+    assert service.mark_execution_decisions({"BTC": "paper_trading_disabled"}) == 1
+
+    # A later paper trade for this signal must link to the original opportunity.
+    # Its realized net result is authoritative, not the hypothetical 3%/7% exit.
+    trade = {
+        "trade_uid": "paper-pipeline-1",
+        "symbol": "BTC",
+        "side": "long",
+        "entry_time": (start + timedelta(minutes=2)).isoformat(),
+        "entry_price": 100.0,
+        "status": "closed",
+        "pnl_pct_net": -0.85,
+        "exit_reason": "Stop Loss",
+        "exit_time": (start + timedelta(minutes=18)).isoformat(),
+        "entry_indicators": {"RSI": 42.0, "ADX": 28.0},
+    }
+    synced = service.sync_paper_trades([trade])
+    assert synced == {"linked": 1, "labeled": 1}
+
+    # Repeated scanner refreshes must not replace the paper's actual outcome
+    # with a synthetic opportunity result.
+    service.observe_market(
+        [_row(108.0)], observed_at=start + timedelta(minutes=25)
+    )
+    item = service.get_recent_opportunities(1)[0]
+    assert item["paper_trade_id"] == "paper-pipeline-1"
+    assert item["source"] == "paper"
+    assert item["execution_status"] == "paper"
+    assert item["execution_reason"] == "paper_trade_closed"
+    assert item["status"] == "closed"
+    assert item["outcome"] == "loss"
+    assert item["net_return_pct"] == pytest.approx(-0.85)
+
+
+def test_paper_pipeline_does_not_duplicate_opportunity_when_trade_sync_repeats(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    start = datetime.now().replace(microsecond=0)
+    service.observe_market([_row()], observed_at=start)
+    trade = {
+        "trade_uid": "paper-idempotent-1",
+        "symbol": "BTC",
+        "side": "long",
+        "entry_time": start.isoformat(),
+        "entry_price": 100.0,
+        "status": "closed",
+        "pnl_pct_net": 0.6,
+        "exit_time": (start + timedelta(minutes=10)).isoformat(),
+    }
+
+    first = service.sync_paper_trades([trade])
+    second = service.sync_paper_trades([trade])
+
+    assert first["linked"] == 1
+    assert first["labeled"] == 1
+    assert second["linked"] == 0
+    assert second["labeled"] == 1
+    assert len(service.get_recent_opportunities(10)) == 1
