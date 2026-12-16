@@ -129,6 +129,7 @@ class OpportunityLearning:
                         CHECK(source IN ('signal','paper','backtest')),
                     execution_status TEXT NOT NULL DEFAULT 'unexecuted'
                         CHECK(execution_status IN ('unexecuted','paper')),
+                    execution_reason TEXT NOT NULL DEFAULT 'awaiting_paper_decision',
                     paper_trade_id TEXT UNIQUE,
                     shadow_probability REAL,
                     features_json TEXT NOT NULL,
@@ -138,6 +139,11 @@ class OpportunityLearning:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_status_symbol ON opportunities(status, symbol)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_observed ON opportunities(observed_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_source_outcome ON opportunities(source, outcome)")
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(opportunities)").fetchall()}
+            if "execution_reason" not in columns:
+                conn.execute(
+                    "ALTER TABLE opportunities ADD COLUMN execution_reason TEXT NOT NULL DEFAULT 'awaiting_paper_decision'"
+                )
             conn.commit()
 
     @staticmethod
@@ -301,7 +307,8 @@ class OpportunityLearning:
                     if match:
                         opportunity_id = match["opportunity_id"]
                         conn.execute(
-                            "UPDATE opportunities SET execution_status='paper',paper_trade_id=? WHERE opportunity_id=?",
+                            "UPDATE opportunities SET execution_status='paper',execution_reason='paper_trade_open',"
+                            "paper_trade_id=? WHERE opportunity_id=?",
                             (trade_id, opportunity_id),
                         )
                         result["linked"] += 1
@@ -319,8 +326,8 @@ class OpportunityLearning:
                         conn.execute(
                             "INSERT OR IGNORE INTO opportunities "
                             "(opportunity_id,symbol,side,signal,observed_at,entry_price,stop_loss_pct,take_profit_pct,"
-                            "expires_at,last_price,source,execution_status,paper_trade_id,features_json) "
-                            "VALUES (?,?,?,?,?,?,?,?,?,?, 'paper','paper',?,?)",
+                            "expires_at,last_price,source,execution_status,execution_reason,paper_trade_id,features_json) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?, 'paper','paper','paper_trade_imported',?,?)",
                             (opportunity_id,symbol,side,str(trade.get("entry_signal") or "Paper Trade"),
                              entry_time.isoformat(timespec="seconds"),price,self.STOP_LOSS_PCT,self.TAKE_PROFIT_PCT,
                              (entry_time+timedelta(minutes=self.HORIZON_MINUTES)).isoformat(timespec="seconds"),
@@ -332,7 +339,7 @@ class OpportunityLearning:
                         net = _float(trade.get("pnl_percent")) or _float(trade.get("pnl_pct")) or 0.0
                     outcome = "win" if net > 0.25 else "loss" if net < -0.25 else "breakeven"
                     conn.execute(
-                        "UPDATE opportunities SET source='paper',execution_status='paper',status='closed',"
+                        "UPDATE opportunities SET source='paper',execution_status='paper',execution_reason='paper_trade_closed',status='closed',"
                         "outcome=?,net_return_pct=?,exit_reason=?,label_at=? WHERE opportunity_id=?",
                         (outcome,round(net,5),str(trade.get("exit_reason") or "paper_exit"),
                          str(trade.get("exit_time") or datetime.now().isoformat()),opportunity_id),
@@ -340,6 +347,27 @@ class OpportunityLearning:
                     result["labeled"] += 1
             conn.commit()
         return result
+
+    def mark_execution_decisions(self, decisions: dict[str, str]) -> int:
+        """Attach the paper engine's reason when a signal did not become a paper position."""
+        updated = 0
+        cutoff = (datetime.now() - timedelta(hours=48)).isoformat(timespec="seconds")
+        with self._connect() as conn:
+            for symbol, reason in (decisions or {}).items():
+                symbol = str(symbol or "").upper().strip()
+                reason = str(reason or "").strip()[:120]
+                if not symbol or not reason:
+                    continue
+                cursor = conn.execute(
+                    "UPDATE opportunities SET execution_reason=? WHERE opportunity_id=("
+                    "SELECT opportunity_id FROM opportunities WHERE symbol=? "
+                    "AND execution_status='unexecuted' AND observed_at>=? "
+                    "ORDER BY observed_at DESC LIMIT 1)",
+                    (reason, symbol, cutoff),
+                )
+                updated += max(0, cursor.rowcount)
+            conn.commit()
+        return updated
 
     def record_backtest_sample(self, sample_id: str, symbol: str, side: str, entry_price: float,
                                net_return_pct: float, features: dict[str, Any], observed_at: Any = None) -> bool:
@@ -393,7 +421,7 @@ class OpportunityLearning:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
-                "mfe_pct,mae_pct,execution_status,source,shadow_probability "
+                "mfe_pct,mae_pct,execution_status,execution_reason,source,shadow_probability "
                 "FROM opportunities ORDER BY observed_at DESC LIMIT ?",
                 (max(1,min(int(limit),100)),),
             ).fetchall()
