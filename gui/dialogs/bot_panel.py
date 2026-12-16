@@ -13,6 +13,7 @@ Changes vs previous:
 from __future__ import annotations
 
 import csv
+import json
 import logging
 import threading
 import time
@@ -334,6 +335,17 @@ class TradingBotPanel:
             lbl.pack(pady=(0, T.PAD_SM))
             self._metric_labels[label] = lbl
 
+        recovery_bar = tk.Frame(tab, bg=T.BG_APP)
+        recovery_bar.pack(fill="x", padx=T.PAD_MD, pady=(0, T.PAD_SM))
+        self._recovery_btn = _primary_btn(
+            recovery_bar,
+            "🛡 Inspect Exchange Recovery",
+            self.inspect_recovery,
+            bg=T.WARNING,
+        )
+        self._recovery_btn.pack(side="left")
+        self._recovery_btn.config(state="disabled")
+
         log_frame = tk.Frame(
             tab, bg="#0A1628",
             highlightthickness=1, highlightbackground=T.PRIMARY,
@@ -510,11 +522,79 @@ class TradingBotPanel:
 
         self._update_job = self.dlg.after(self.STATUS_UPDATE_MS, self._schedule_update)
 
+    def inspect_recovery(self) -> None:
+        if not self.bot:
+            return
+        if not getattr(self.bot, "recovery_required", False):
+            messagebox.showinfo(
+                "Recovery",
+                "No unresolved local trading state is currently flagged.",
+                parent=self.dlg,
+            )
+            return
+
+        self._recovery_btn.config(state="disabled", text="Inspecting exchange…")
+
+        def worker() -> None:
+            try:
+                report = self.bot.inspect_recovery()
+                error = None
+            except Exception as exc:
+                report = None
+                error = str(exc)
+
+            def finish() -> None:
+                if not self._dlg_alive():
+                    return
+                self._recovery_btn.config(
+                    state="normal", text="🛡 Inspect Exchange Recovery"
+                )
+                if error:
+                    messagebox.showerror("Recovery inspection failed", error, parent=self.dlg)
+                    return
+                window = tk.Toplevel(self.dlg)
+                window.title("Exchange Recovery Report")
+                window.configure(bg=T.BG_APP)
+                window.transient(self.dlg)
+                window.geometry("760x560")
+                tk.Label(
+                    window,
+                    text=(
+                        "READ-ONLY RECONCILIATION · TRADING REMAINS BLOCKED"
+                        if report.get("recovery_required")
+                        else "NO RECOVERY REQUIRED"
+                    ),
+                    bg=T.BG_APP,
+                    fg=T.DANGER if report.get("recovery_required") else T.SUCCESS,
+                    font=T.font(size=T.FONT_SM, weight="bold"),
+                ).pack(fill="x", padx=T.PAD_MD, pady=T.PAD_MD)
+                view = scrolledtext.ScrolledText(
+                    window, wrap=tk.WORD, font=T.font(size=T.FONT_SM, family=T.FONT_FAMILY_MONO),
+                    bg=T.BG_PANEL, fg=T.TEXT_PRIMARY,
+                )
+                view.pack(fill="both", expand=True, padx=T.PAD_MD, pady=(0, T.PAD_MD))
+                view.insert("1.0", json.dumps(report, ensure_ascii=False, indent=2, default=str))
+                view.config(state="disabled")
+
+            try:
+                self.dlg.after(0, finish)
+            except Exception:
+                logger.exception("Could not display recovery inspection result")
+
+        threading.Thread(target=worker, daemon=True, name="RecoveryInspection").start()
+
     def _update_status(self) -> None:
         if not self.bot:
             return
         try:
             status = self.bot.get_status()
+            self._recovery_btn.config(
+                state=(
+                    "normal"
+                    if status.get("recovery_required")
+                    else "disabled"
+                )
+            )
             bal = status.get("current_balance", 0)
             self._metric_labels["Balance"].config(text=f"{bal:.2f} USDT")
 
