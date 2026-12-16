@@ -23,10 +23,12 @@ def test_plan_prices_come_from_authoritative_config():
     plan_assignment = next(
         node
         for node in tree.body
-        if isinstance(node, ast.Assign)
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
         and any(
             isinstance(target, ast.Name) and target.id == "_PLANS"
-            for target in node.targets
+            for target in (
+                node.targets if isinstance(node, ast.Assign) else [node.target]
+            )
         )
     )
     referenced_names = {
