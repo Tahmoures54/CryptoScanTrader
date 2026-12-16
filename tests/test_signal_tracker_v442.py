@@ -131,3 +131,12 @@ def test_legacy_config_and_database_are_migrated_without_overwrite(tmp_path, mon
         row = conn.execute("SELECT value FROM legacy_marker").fetchone()
     assert row == ("preserve-me",)
     assert legacy_db.exists()
+
+
+
+def test_disabled_paper_engine_records_signal_as_unexecuted(tracker):
+    tracker.auto_trading_enabled = False
+    tracker.process_cycle([
+        {"Symbol": "BTC", "Price": 100.0, "Signal": "Buy Signal"}
+    ])
+    assert tracker.last_signal_decisions["BTC"] == "paper_trading_disabled"

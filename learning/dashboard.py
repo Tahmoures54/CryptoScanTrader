@@ -164,9 +164,12 @@ class LearningDashboard:
         self,
         parent: tk.Widget,
         learner: Any,       # TradeLearner
+        opportunity_learning: Any = None,
     ):
         self.learner  = learner
+        self.opportunity_learning = opportunity_learning
         self._loading = False
+        self._training = False
 
         # ── Window ────────────────────────────────────────────
         self.window = tk.Toplevel(parent)
@@ -260,6 +263,8 @@ class LearningDashboard:
         self.rules_tab        = self._make_tab("🛡️ Active Rules")
         self.suggestions_tab  = self._make_tab("💡 AI Insights")
         self.symbols_tab      = self._make_tab("📉 Worst Symbols")
+        self.opportunities_tab = self._make_tab("🎯 Opportunities & ML")
+        self._build_opportunities_tab()
 
         # ── Buttons ──────────────────────────────────────────
         btn_frame = tk.Frame(self.window, bg=Theme.BG_MAIN)
@@ -279,6 +284,60 @@ class LearningDashboard:
             btn_frame, "✕ Close", self._on_close,
             Theme.FG_RED,
         ).pack(side="left", padx=8)
+
+    def _build_opportunities_tab(self) -> None:
+        toolbar = tk.Frame(self.opportunities_tab, bg=Theme.BG_TAB)
+        toolbar.pack(fill="x", padx=12, pady=10)
+        self._btn(
+            toolbar, "🧠 Train Shadow Model", self._train_opportunity_model,
+            Theme.FG_BLUE,
+        ).pack(side="left", padx=4)
+        self.opportunity_status = tk.Label(
+            toolbar,
+            text="Training uses paper trades and all observed signals only. Live trades are excluded.",
+            fg=Theme.FG_MUTED,
+            bg=Theme.BG_TAB,
+            font=_get_font(9),
+        )
+        self.opportunity_status.pack(side="left", padx=12)
+        self.opportunities_content = tk.Frame(self.opportunities_tab, bg=Theme.BG_TAB)
+        self.opportunities_content.pack(fill="both", expand=True, padx=10, pady=5)
+
+    def _train_opportunity_model(self) -> None:
+        if not self.opportunity_learning or self._training:
+            return
+        self._training = True
+        self.opportunity_status.config(text="Training and validating on a chronological holdout…")
+        def worker():
+            try:
+                result = self.opportunity_learning.train()
+                self.window.after(0, lambda: self._finish_opportunity_training(result))
+            except Exception as exc:
+                logger.exception("Opportunity model training failed")
+                self.window.after(0, lambda error=str(exc): self._finish_opportunity_training(
+                    {"trained": False, "reason": error}
+                ))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_opportunity_training(self, result: Dict[str, Any]) -> None:
+        self._training = False
+        if result.get("trained"):
+            baseline = result.get("majority_baseline_accuracy", 0) * 100
+            accuracy = result.get("holdout_accuracy", 0) * 100
+            status = (
+                f"Shadow model trained: {result.get('samples')} samples | "
+                f"holdout accuracy {accuracy:.1f}% vs baseline {baseline:.1f}%. "
+                "It does not control live or paper entries."
+            )
+            self.opportunity_status.config(text=status, fg=Theme.FG_GREEN)
+        else:
+            reason = result.get("reason", "unknown")
+            samples = result.get("samples", 0)
+            self.opportunity_status.config(
+                text=f"Not trained: {reason} (eligible samples: {samples}).",
+                fg=Theme.FG_YELLOW,
+            )
+        self.refresh()
 
     def _make_tab(self, title: str) -> tk.Frame:
         frame = tk.Frame(self.notebook, bg=Theme.BG_TAB)
@@ -316,11 +375,14 @@ class LearningDashboard:
                 rules    = self._safe_call(self.learner.get_rule_performance, [])
                 failures = self._safe_call(self.learner.get_top_failure_reasons, [])
                 symbols  = self._safe_call(self.learner.get_worst_symbols, [])
+                opportunity_summary = self.opportunity_learning.get_summary() if self.opportunity_learning else {}
+                recent_opportunities = self.opportunity_learning.get_recent_opportunities(30) if self.opportunity_learning else []
 
                 # UI را در main thread آپدیت کن
                 self.window.after(
                     0,
-                    lambda: self._apply_data(stats, rules, failures, symbols),
+                    lambda: self._apply_data(stats, rules, failures, symbols,
+                                             opportunity_summary, recent_opportunities),
                 )
             except Exception as e:
                 logger.error(f"Refresh worker error: {e}", exc_info=True)
@@ -341,6 +403,8 @@ class LearningDashboard:
         rules:    List[Dict],
         failures: List,
         symbols:  List[Dict],
+        opportunity_summary: Dict | None = None,
+        recent_opportunities: List[Dict] | None = None,
     ) -> None:
         from datetime import datetime
 
@@ -348,6 +412,7 @@ class LearningDashboard:
         self._update_rules(rules)
         self._update_suggestions(stats, failures)
         self._update_symbols(symbols)
+        self._update_opportunities(opportunity_summary or {}, recent_opportunities or [])
 
         now = datetime.now().strftime("%H:%M:%S")
         self.status_label.config(
@@ -362,6 +427,85 @@ class LearningDashboard:
         except Exception as e:
             logger.error(f"Error calling {func.__name__}: {e}")
             return default
+
+    def _update_opportunities(self, summary: Dict, recent: List[Dict]) -> None:
+        if not hasattr(self, "opportunities_content"):
+            return
+        for widget in self.opportunities_content.winfo_children():
+            widget.destroy()
+        if not self.opportunity_learning:
+            tk.Label(
+                self.opportunities_content,
+                text="Opportunity learning is not connected.",
+                fg=Theme.FG_MUTED, bg=Theme.BG_TAB, font=_get_font(10),
+            ).pack(anchor="w", padx=12, pady=12)
+            return
+
+        cards = [
+            ("Observed signals", summary.get("signals", 0)),
+            ("Paper samples", summary.get("paper", 0)),
+            ("Missed wins", summary.get("missed_wins", 0)),
+            ("Missed losses", summary.get("missed_losses", 0)),
+            ("Tracking", summary.get("tracking", 0)),
+            ("Training samples", summary.get("training_samples", 0)),
+        ]
+        cards_frame = tk.Frame(self.opportunities_content, bg=Theme.BG_TAB)
+        cards_frame.pack(fill="x", padx=6, pady=6)
+        for title, value in cards:
+            card = tk.Frame(cards_frame, bg=Theme.BG_CARD, padx=12, pady=8)
+            card.pack(side="left", fill="x", expand=True, padx=4)
+            tk.Label(card, text=str(value), fg=Theme.FG_BLUE, bg=Theme.BG_CARD,
+                     font=_get_font(15, "bold")).pack()
+            tk.Label(card, text=title, fg=Theme.FG_MUTED, bg=Theme.BG_CARD,
+                     font=_get_font(8)).pack()
+
+        note = (
+            "Training sources: paper trades + executed/unexecuted directional signals + vetted backtests. "
+            "Unexecuted signals are evaluated with conservative simulated exits. "
+            "Live exchange trade history is not imported. Model mode: shadow only."
+        )
+        tk.Label(
+            self.opportunities_content, text=note, justify="left", wraplength=900,
+            fg=Theme.FG_MUTED, bg=Theme.BG_TAB, font=_get_font(9),
+        ).pack(anchor="w", padx=12, pady=5)
+
+        model_accuracy = summary.get("holdout_accuracy")
+        baseline = summary.get("majority_baseline_accuracy")
+        if model_accuracy is not None and baseline is not None:
+            validation = (
+                f"Last model holdout: {model_accuracy * 100:.1f}% accuracy | "
+                f"majority baseline: {baseline * 100:.1f}% | "
+                f"{'above' if summary.get('beats_baseline') else 'not above'} baseline. "
+                "Validation is historical, not a profit guarantee."
+            )
+            tk.Label(
+                self.opportunities_content, text=validation, fg=Theme.FG_BLUE,
+                bg=Theme.BG_TAB, font=_get_font(9, "bold"),
+            ).pack(anchor="w", padx=12, pady=4)
+
+        columns = ("symbol", "side", "signal", "execution", "reason", "status", "outcome", "net", "ml")
+        tree = ttk.Treeview(self.opportunities_content, columns=columns, show="headings", height=12)
+        headers = {
+            "symbol": "Symbol", "side": "Side", "signal": "Signal",
+            "execution": "Execution", "reason": "Why not executed",
+            "status": "Status", "outcome": "Outcome", "net": "Net %",
+            "ml": "Shadow ML %",
+        }
+        widths = {"symbol": 70, "side": 55, "signal": 90, "execution": 75,
+                  "reason": 180, "status": 65, "outcome": 65, "net": 65, "ml": 80}
+        for column in columns:
+            tree.heading(column, text=headers[column])
+            tree.column(column, width=widths[column], anchor="center")
+        for item in recent:
+            net = item.get("net_return_pct")
+            tree.insert("", "end", values=(
+                item.get("symbol", ""), item.get("side", ""),
+                item.get("signal", ""), "Paper" if item.get("execution_status") == "paper" else "Unexecuted",
+                item.get("status", ""), item.get("outcome") or "Pending",
+                f"{float(net):+.2f}" if net is not None else "—",
+                f"{float(item['shadow_probability']) * 100:.1f}" if item.get("shadow_probability") is not None else "—",
+            ))
+        tree.pack(fill="both", expand=True, padx=8, pady=8)
 
     # ══════════════════════════════════════════════════════════
     #  تب Overview
