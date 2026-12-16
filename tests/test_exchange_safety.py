@@ -207,3 +207,26 @@ def test_binance_order_parser_extracts_commissions_from_raw_fills():
         {"cost": 0.000005, "currency": "BTC"},
         {"cost": 0.2, "currency": "USDT"},
     ]
+
+
+
+def test_order_fee_is_recovered_from_matching_exchange_trades():
+    exchange = SimpleNamespace(
+        fetch_my_trades=Mock(return_value=[
+            {"order": "other", "fee": {"cost": 9.0, "currency": "USDT"}},
+            {"order": "42", "fee": {"cost": 0.1, "currency": "USDT"}},
+            {"order": "42", "fee": {"cost": 0.00001, "currency": "BTC"}},
+        ])
+    )
+    client = _client(exchange)
+    parsed = client._enrich_order_fee_from_trades({
+        "order_id": "42",
+        "symbol": "BTC/USDT",
+        "fee": None,
+    })
+
+    assert parsed["fee"] == [
+        {"cost": 0.1, "currency": "USDT"},
+        {"cost": 0.00001, "currency": "BTC"},
+    ]
+    exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
