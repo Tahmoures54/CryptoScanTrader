@@ -673,6 +673,9 @@ class CryptoScannerApp:
                     synced = self.opportunity_learning.sync_paper_trades(paper_trades)
                     if synced.get("labeled") or synced.get("linked"):
                         logger.info("ML paper-trade sync: %s", synced)
+                    self.opportunity_learning.mark_execution_decisions(
+                        getattr(self.signal_tracker, "last_signal_decisions", {})
+                    )
                     if isinstance(res, dict):
                         opened = res.get("opened", 0)
                         closed = res.get("closed", 0)
