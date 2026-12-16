@@ -16,6 +16,7 @@ FIXES vs v3.2
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -583,6 +584,50 @@ class TradingBot:
         }
         self.recovery_report = report
         return report
+
+    def record_recovery_review(self, operator: str, notes: str) -> Dict[str, Any]:
+        """
+        Append an operator review record without changing trading state.
+        A review is an audit event, never an authorization to resume trading.
+        """
+        operator = str(operator or "").strip()
+        notes = str(notes or "").strip()
+        if not operator or not notes:
+            raise ValueError("Operator identity and review notes are required.")
+        if self.recovery_report is None:
+            raise RuntimeError("Run exchange recovery inspection before recording a review.")
+
+        report_json = json.dumps(
+            self.recovery_report,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=self._json_default,
+        )
+        record = {
+            "reviewed_at": datetime.now().isoformat(),
+            "operator": operator[:120],
+            "notes": notes[:2000],
+            "report_sha256": hashlib.sha256(report_json.encode("utf-8")).hexdigest(),
+            "report_complete": bool(self.recovery_report.get("complete")),
+            "pending_order_count": len(self.recovery_report.get("pending_orders", [])),
+            "position_count": len(self.recovery_report.get("positions", [])),
+            "trading_unlocked": False,
+        }
+        audit_file = self.state_file.with_name("trading_recovery_audit.jsonl")
+        try:
+            audit_file.parent.mkdir(parents=True, exist_ok=True)
+            with audit_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise RuntimeError(f"Could not persist recovery review audit: {exc}") from exc
+
+        logger.warning(
+            "Recovery review recorded by %s; trading remains blocked.",
+            operator,
+        )
+        return {"audit_file": str(audit_file), **record}
 
     # ──────────────────────────────────────────────────────────────────
     # Main Loop
