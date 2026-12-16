@@ -41,16 +41,9 @@ The application loads its GUI. The command-line flags currently supported are `-
 
 The simulator is the recommended default. Exchange testnet mode can be used for integration testing when supported by the selected exchange.
 
-Real-money trading requires the explicit operator opt-in:
+Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Durable position recovery, exchange-native protective orders, and startup reconciliation are not yet implemented and tested together. Use the simulator or exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
 
-```powershell
-$env:CRYPTOSCANNER_ALLOW_LIVE_TRADING = "1"
-python main.py
-```
-
-Do not set this variable casually. Use exchange API keys with withdrawals disabled and the minimum permissions required. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
-
-Even with live trading enabled, this branch does not yet provide durable crash recovery or guaranteed exchange-side stop protection. Monitor all activity and be prepared to manage open orders and positions directly at the exchange.
+The legacy signal-tracker test files currently contain known stale fixtures and behavior expectations. The supported regression suite runs as a blocking CI job; the complete legacy suite remains visible in a separate non-blocking job until those tests are repaired. A non-blocking job failure is not a passing test result.
 
 ## Tests
 
