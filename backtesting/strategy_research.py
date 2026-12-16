@@ -322,16 +322,21 @@ def run_strategy_backtest(
         row = work.iloc[i]
         # Existing position is managed using this candle's OHLC. If both SL and
         # TP are touched, stop-loss wins (conservative, no optimistic ordering).
+        prior_signal = str(work.iloc[i - 1]["Signal"]) if i > 0 else "Neutral"
         if position is not None:
-            stop_hit = float(row["low"]) <= position["stop"]
-            target_hit = float(row["high"]) >= position["target"]
-            if stop_hit:
-                close_position(i, position["stop"], "stop_loss")
-            elif target_hit:
-                close_position(i, position["target"], "take_profit")
+            # Strategy exits are acted on at the next candle open, never at the
+            # close of the candle that generated the signal.
+            if prior_signal == "Sell Signal":
+                close_position(i, float(row["open"]), "strategy_exit")
+            else:
+                stop_hit = float(row["low"]) <= position["stop"]
+                target_hit = float(row["high"]) >= position["target"]
+                if stop_hit:
+                    close_position(i, position["stop"], "stop_loss")
+                elif target_hit:
+                    close_position(i, position["target"], "take_profit")
         # A signal from the previous completed candle enters at this candle open.
         if position is None and i > start_index:
-            prior_signal = str(work.iloc[i - 1]["Signal"])
             if prior_signal in {"Buy Signal", "Strong Buy"}:
                 raw_entry = float(row["open"])
                 entry = raw_entry * (1 + config.slippage_pct / 100)
