@@ -71,3 +71,20 @@ def test_direct_premium_activation_is_disabled():
 
     with pytest.raises(PermissionError, match="verify_usdt_transaction"):
         user_status.activate_premium_plan(1, device_id="device-a")
+
+
+def test_save_does_not_overwrite_existing_corrupt_status(tmp_path, monkeypatch):
+    import pytest
+
+    path = tmp_path / "user_status.enc"
+    original = b"corrupt-existing-state"
+    path.write_bytes(original)
+    monkeypatch.setattr(user_status, "USER_STATUS_FILE", str(path))
+
+    with pytest.raises(user_status.StatusIntegrityError):
+        user_status.save_user_status({
+            "device_id": "device-a", "plan": "free", "trial_active": True,
+            "trial_start": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        }, "device-a")
+
+    assert path.read_bytes() == original
