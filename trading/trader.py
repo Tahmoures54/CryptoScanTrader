@@ -1024,6 +1024,44 @@ class TradingBot:
         logger.critical("Unexpected Binance OCO status for %s: %s", symbol, list_status)
         return False
 
+    @staticmethod
+    def _fee_in_quote(order: Dict[str, Any], symbol: str, price: float, quote_currency: str) -> Optional[float]:
+        """Convert exchange-reported fill commissions into the quote currency.
+
+        Returns None when the exchange did not report a fee or when a fee
+        currency cannot be valued safely; callers must not silently estimate it.
+        """
+        raw = order.get("fee")
+        if raw is None:
+            raw = order.get("fees")
+        if isinstance(raw, dict):
+            fees = [raw]
+        elif isinstance(raw, list):
+            fees = raw
+        else:
+            return None
+        quote = (quote_currency or "").upper()
+        normalized = symbol.replace("/", "").upper()
+        base = normalized[:-len(quote)] if quote and normalized.endswith(quote) else ""
+        total = 0.0
+        if not fees:
+            return None
+        for fee in fees:
+            if not isinstance(fee, dict) or fee.get("cost") is None:
+                return None
+            try:
+                cost = float(fee["cost"])
+            except (TypeError, ValueError):
+                return None
+            currency = str(fee.get("currency") or "").upper()
+            if currency == quote:
+                total += cost
+            elif currency == base and price > 0:
+                total += cost * price
+            else:
+                return None
+        return total
+
     def _finalize_exchange_protective_fill(
         self, symbol: str, pos: Dict[str, Any], executed_qty: float,
         exit_price: float, exchange_fee: Any = None,
@@ -1037,16 +1075,25 @@ class TradingBot:
             return
         entry = float(pos["entry_price"])
         gross = (exit_price - entry) * executed_qty
-        configured_fee = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
-        fee_value = None
-        if isinstance(exchange_fee, dict):
-            fee_value = exchange_fee.get("cost")
-        try:
-            exit_fee = float(fee_value) if fee_value is not None else exit_price * executed_qty * configured_fee
-        except (TypeError, ValueError):
-            exit_fee = exit_price * executed_qty * configured_fee
-        entry_fee = entry * executed_qty * configured_fee
-        net = gross - entry_fee - exit_fee
+        exit_fee = self._fee_in_quote(
+            {"fee": exchange_fee}, symbol, exit_price, self.config.quote_currency
+        )
+        entry_fee = pos.get("entry_fee_quote")
+        if exit_fee is None or entry_fee is None:
+            self.recovery_required = True
+            pos["protection_status"] = "fee_reconciliation_required"
+            pos["fee_reconciliation"] = {
+                "exit_fee_reported": exit_fee is not None,
+                "entry_fee_reported": entry_fee is not None,
+                "exit_order_fee": exchange_fee,
+            }
+            self._persist_state()
+            logger.critical(
+                "Cannot finalize OCO PnL for %s: actual entry/exit commission is unavailable.",
+                symbol,
+            )
+            return
+        net = gross - float(entry_fee) - float(exit_fee)
         with self.lock:
             self.positions.pop(symbol, None)
             self.total_pnl += net
@@ -1359,6 +1406,7 @@ class TradingBot:
                 "side":                "long",
                 "entry_price":         current_price,
                 "quantity":            qty,
+                "entry_fee_quote":     self._fee_in_quote(execution, order["symbol"], fill_price, self.config.quote_currency),
                 "stop_loss":           sl,
                 "take_profit":         tp,
                 "highest_price":       current_price,
@@ -1702,6 +1750,7 @@ class TradingBot:
                 "side":                side,
                 "entry_price":         executed_price,
                 "quantity":            executed_qty,
+                "entry_fee_quote":     self._fee_in_quote(order, symbol, executed_price, self.config.quote_currency),
                 "stop_loss":           float(sl),
                 "take_profit":         float(tp),
                 "highest_price":       executed_price,
