@@ -9,8 +9,14 @@ from analysis.market_context import analyze_market_context
 
 def make_frame(count=300, direction="up", freq="h"):
     timestamps = pd.date_range("2025-01-01", periods=count, freq=freq, tz="UTC")
-    base = np.linspace(100, 180, count) if direction == "up" else np.linspace(180, 100, count)
-    close = base + np.sin(np.arange(count) / 5.0) * 0.2
+    progress = np.linspace(0.0, 1.0, count)
+    # Accelerating trend makes the MACD histogram direction unambiguous.
+    base = (
+        100 + 80 * progress ** 1.5
+        if direction == "up"
+        else 180 - 80 * progress ** 1.5
+    )
+    close = base + np.sin(np.arange(count) / 5.0) * 0.02
     return pd.DataFrame({
         "timestamp": timestamps,
         "open": close,
