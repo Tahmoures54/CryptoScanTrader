@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from signal_tracker import SignalTracker
@@ -99,3 +101,33 @@ def test_export_journal_exports_closed_trades(tracker, tmp_path):
     assert count == 1
     assert output.exists()
     assert "journal-trade-1" in output.read_text(encoding="utf-8")
+
+
+
+def test_legacy_config_and_database_are_migrated_without_overwrite(tmp_path, monkeypatch):
+    legacy = tmp_path / "legacy"
+    appdata = tmp_path / "appdata"
+    legacy.mkdir()
+    appdata.mkdir()
+    legacy_db = legacy / "signal_log.db"
+    with sqlite3.connect(legacy_db) as conn:
+        conn.execute("CREATE TABLE legacy_marker (value TEXT)")
+        conn.execute("INSERT INTO legacy_marker VALUES ('preserve-me')")
+    (legacy / "bot_config.json").write_text(
+        '{"max_open_positions": 4}', encoding="utf-8"
+    )
+
+    target_db = appdata / "signal_log.db"
+    target_config = appdata / "bot_config.json"
+    monkeypatch.setattr("signal_tracker._LEGACY_DATA_DIR", legacy)
+    monkeypatch.setattr("signal_tracker._DB_PATH", str(target_db))
+    monkeypatch.setattr("signal_tracker._CONFIG_PATH", str(target_config))
+    monkeypatch.setattr("signal_tracker.APPDATA_DIR", str(appdata))
+
+    instance = SignalTracker()
+    assert instance.max_open_trades == 4
+    assert target_config.exists()
+    with sqlite3.connect(target_db) as conn:
+        row = conn.execute("SELECT value FROM legacy_marker").fetchone()
+    assert row == ("preserve-me",)
+    assert legacy_db.exists()
