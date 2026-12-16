@@ -41,7 +41,7 @@ The application loads its GUI. The command-line flags currently supported are `-
 
 The simulator is the recommended default. Exchange testnet mode can be used for integration testing when supported by the selected exchange.
 
-Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Local state persistence and pre-submit idempotent order intents are implemented, but read-only startup reconciliation is implemented, but automatic state resolution and exchange-native protective stop orders are not. The recovery report never clears state or unlocks trading. Use the simulator or exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
+Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Local state persistence and pre-submit idempotent order intents are implemented. Startup reconciliation is read-only and never clears state or unlocks trading. The generic CCXT adapter now fails closed if requested sandbox mode cannot be activated and rejects unverified generic stop/take-profit order types. Exchange-native protective orders still require an exchange-specific adapter and testnet verification. Use the simulator or a verified exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
 
 CI runs the supported regression matrix on Python 3.10 and 3.11 and the complete test suite as a required blocking job on Python 3.11.
 
