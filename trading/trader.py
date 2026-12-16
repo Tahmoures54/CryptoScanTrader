@@ -16,9 +16,11 @@ FIXES vs v3.2
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
+from pathlib import Path
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -126,6 +128,9 @@ class TradingBot:
         # State
         self.positions:     Dict[str, Dict] = {}
         self.pending_orders: Dict[str, Dict] = {}
+        self.recovery_required = False
+        self.state_file = self._resolve_state_file()
+        self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
         self.trade_history  = load_trade_history(self.trade_log_file)
 
@@ -167,7 +172,89 @@ class TradingBot:
                 logger.warning("Could not resolve configured pair %s", s)
 
         if auto_start:
-            self.start()
+            if self.recovery_required:
+                logger.critical(
+                    "Auto-start blocked: persisted trading state requires manual "
+                    "exchange reconciliation before the bot can run."
+                )
+            else:
+                self.start()
+
+    @staticmethod
+    def _resolve_state_file() -> Path:
+        override = os.environ.get("CRYPTOSCANNER_APPDATA")
+        base = Path(override) if override else Path(
+            os.environ.get("APPDATA") or Path.home()
+        )
+        return base / "CryptoScanner" / "trading_bot_state.json"
+
+    @staticmethod
+    def _json_default(value):
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if hasattr(value, "item"):
+            try:
+                return value.item()
+            except Exception:
+                pass
+        return str(value)
+
+    def _persist_state(self) -> None:
+        """Atomically persist bot exposure before allowing further lifecycle changes."""
+        state = {
+            "version": 1,
+            "updated_at": datetime.now().isoformat(),
+            "positions": self.positions,
+            "pending_orders": self.pending_orders,
+            "current_balance": self.current_balance,
+            "total_pnl": self.total_pnl,
+        }
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+            with temporary.open("w", encoding="utf-8") as handle:
+                json.dump(state, handle, ensure_ascii=False, default=self._json_default)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.state_file)
+        except (OSError, TypeError, ValueError) as exc:
+            self.recovery_required = True
+            logger.critical("Could not persist trading state safely: %s", exc)
+
+    def _load_persistent_state(self) -> None:
+        if not self.state_file.exists():
+            return
+        try:
+            with self.state_file.open("r", encoding="utf-8") as handle:
+                state = json.load(handle)
+            if state.get("version") != 1:
+                raise ValueError("Unsupported trading state version")
+            positions = state.get("positions", {})
+            pending = state.get("pending_orders", {})
+            if not isinstance(positions, dict) or not isinstance(pending, dict):
+                raise ValueError("Invalid persisted trading state")
+            self.positions = positions
+            self.pending_orders = pending
+            for order in self.pending_orders.values():
+                expires = order.get("expires_at")
+                if isinstance(expires, str):
+                    order["expires_at"] = datetime.fromisoformat(expires)
+            self.current_balance = float(state.get("current_balance", 0.0))
+            self.total_pnl = float(state.get("total_pnl", 0.0))
+            self.recovery_required = bool(self.positions or self.pending_orders)
+            if self.recovery_required:
+                logger.critical(
+                    "Recovered %d position(s) and %d pending item(s). "
+                    "Trading remains blocked until an operator reconciles the "
+                    "persisted state against the exchange.",
+                    len(self.positions), len(self.pending_orders),
+                )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            self.recovery_required = True
+            logger.critical(
+                "Persisted trading state could not be read; refusing to trade: %s",
+                exc,
+            )
 
     def _init_exchange(self) -> None:
         exchange_id = (
@@ -220,6 +307,11 @@ class TradingBot:
 
     def start(self) -> None:
         with self.lock:
+            if self.recovery_required:
+                raise RuntimeError(
+                    "Trading is blocked until persisted positions/orders are "
+                    "manually reconciled against the exchange."
+                )
             if self.running:
                 return
             self._stop_event.clear()
@@ -250,6 +342,7 @@ class TradingBot:
             open_positions = len(self.positions)
             pending = len(self.pending_orders)
             self._last_entry_attempt_ts.clear()
+        self._persist_state()
         if open_positions or pending:
             logger.critical(
                 "Bot stopped with %d tracked position(s) and %d pending order(s). "
@@ -268,6 +361,8 @@ class TradingBot:
                 "total_pnl":       self.total_pnl,
                 "open_count":      len(self.positions),
                 "pending_count":   len(self.pending_orders),
+                "recovery_required": self.recovery_required,
+                "state_file": str(self.state_file),
             }
 
     # ──────────────────────────────────────────────────────────────────
@@ -415,6 +510,9 @@ class TradingBot:
                                 if new_sl > pos["stop_loss"]:
                                     pos["stop_loss"] = new_sl
 
+                # Persist trailing-stop / break-even changes every monitoring pass.
+                self._persist_state()
+
                 # ── SL / TP ───────────────────────────────────────
                 if (side == "long" and current_price <= pos["stop_loss"]) or (
                     side == "short" and current_price >= pos["stop_loss"]
@@ -467,9 +565,33 @@ class TradingBot:
             else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
         )
 
+        executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
+        if executed_qty <= 0 or executed_qty > float(qty) * 1.000001:
+            self.recovery_required = True
+            with self.lock:
+                pos["close_order_uncertain"] = {
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                    "requested_qty": float(qty),
+                    "executed_qty": executed_qty,
+                }
+            self._persist_state()
+            logger.critical(
+                "Close result for %s is uncertain (order=%s); retaining local "
+                "position and blocking further trading pending reconciliation.",
+                symbol, order.get("order_id"),
+            )
+            return
+        qty = executed_qty
+        if executed_qty + 1e-12 < float(pos["quantity"]):
+            pos["quantity"] = float(pos["quantity"]) - executed_qty
+        else:
+            with self.lock:
+                self.positions.pop(symbol, None)
+
         with self.lock:
             self.total_pnl += net_pnl
-            self.positions.pop(symbol, None)
+            self._persist_state()
 
         icon = "✅" if net_pnl > 0 else "❌"
         logger.info(
@@ -526,6 +648,7 @@ class TradingBot:
             if now >= order["expires_at"]:
                 logger.info("Pending order expired for %s", order["symbol"])
                 del self.pending_orders[order_id]
+                self._persist_state()
                 # کول‌داون invalidation
                 cd_min = int(
                     getattr(self.config, "cooldown_after_invalidation_min", 0)
@@ -556,12 +679,14 @@ class TradingBot:
                 )
                 self._execute_confirmed_order(order, cur_price)
                 del self.pending_orders[order_id]
+                self._persist_state()
 
             elif cur_price <= inval_price:
                 logger.info(
                     "❌ Invalidating pending order for %s", order["symbol"]
                 )
                 del self.pending_orders[order_id]
+                self._persist_state()
                 cd_min = int(
                     getattr(self.config, "cooldown_after_invalidation_min", 0)
                 )
@@ -596,7 +721,7 @@ class TradingBot:
             return
 
         try:
-            self.exchange.place_order(
+            execution = self.exchange.place_order(
                 symbol=order["symbol"], side="buy",
                 order_type="market", quantity=qty,
             )
@@ -606,6 +731,47 @@ class TradingBot:
                 order["symbol"], e,
             )
             return
+
+        filled_qty = float(
+            execution.get("executed_qty") or execution.get("executed_quantity") or 0.0
+        )
+        fill_price = float(execution.get("executed_price") or 0.0)
+        if filled_qty <= 0 or fill_price <= 0:
+            self.recovery_required = True
+            self.pending_orders["execution-unknown-" + str(execution.get("order_id") or uuid.uuid4())] = {
+                "symbol": order["symbol"],
+                "status": "execution_unknown",
+                "requested_qty": qty,
+                "order_id": execution.get("order_id"),
+                "raw_status": execution.get("status"),
+            }
+            self._persist_state()
+            logger.critical(
+                "Confirmed entry %s has no verifiable fill; trading blocked for reconciliation.",
+                order["symbol"],
+            )
+            return
+        if filled_qty > qty * 1.000001:
+            self.recovery_required = True
+            self._persist_state()
+            logger.critical("Exchange reported an impossible fill quantity for %s.", order["symbol"])
+            return
+        if filled_qty + 1e-12 < qty or str(execution.get("status") or "").lower() not in ("closed", "filled"):
+            self.recovery_required = True
+            self.pending_orders["partial-fill-" + str(execution.get("order_id") or uuid.uuid4())] = {
+                "symbol": order["symbol"],
+                "status": "partial_fill_review",
+                "order_id": execution.get("order_id"),
+                "requested_qty": qty,
+                "executed_qty": filled_qty,
+                "executed_price": fill_price,
+            }
+            logger.critical(
+                "Entry %s is partial or unconfirmed; only the confirmed fill is tracked "
+                "and new trading is blocked pending reconciliation.", order["symbol"],
+            )
+        qty = filled_qty
+        current_price = fill_price
 
         trade_id = str(uuid.uuid4())
         with self.lock:
@@ -623,6 +789,7 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            self._persist_state()
 
         log_trade(
             {
@@ -829,6 +996,7 @@ class TradingBot:
                     order_id = str(uuid.uuid4())
                     with self.lock:
                         self.pending_orders[order_id] = order
+                        self._persist_state()
 
                     risk_dist   = abs(entry_price - sl)
                     reward_dist = abs(tp - entry_price)
@@ -929,6 +1097,7 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            self._persist_state()
 
         log_trade(
             {
