@@ -49,7 +49,7 @@ def test_ambiguous_bar_uses_conservative_stop_first_rule(tmp_path):
     start = datetime(2026, 1, 1, 10, 0)
     service.observe_market([_row()], observed_at=start)
     service.observe_market(
-        [_row(102.0, High=108.0, Low=96.0)],
+        [_row(102.0, **{"Observation High": 108.0, "Observation Low": 96.0})],
         observed_at=start + timedelta(minutes=5),
     )
     item = service.get_recent_opportunities(1)[0]
