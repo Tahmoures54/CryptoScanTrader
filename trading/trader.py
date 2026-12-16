@@ -761,18 +761,45 @@ class TradingBot:
                     break
                 time.sleep(1)
 
+    def _account_equity(self) -> float:
+        """Value total (free + locked) spot balances in the configured quote asset."""
+        balances_getter = getattr(self.exchange, "get_total_balances", None)
+        balances = balances_getter() if callable(balances_getter) else self.exchange.get_balances()
+        quote = str(getattr(self.config, "quote_currency", "USDT")).upper()
+        equity = float(balances.get(quote, 0.0) or 0.0)
+        for asset, raw_amount in balances.items():
+            asset = str(asset).upper()
+            amount = float(raw_amount or 0.0)
+            if asset == quote or amount == 0:
+                continue
+            pair = f"{asset}/{quote}"
+            try:
+                ticker = self.exchange.get_ticker(pair)
+                price = float(ticker.get("last") or ticker.get("close") or 0)
+            except Exception as exc:
+                raise RuntimeError(f"Cannot value {asset} balance in {quote}: {exc}") from exc
+            if not is_valid_number(price) or price <= 0:
+                raise RuntimeError(f"Cannot value {asset} balance in {quote}: invalid market price")
+            equity += amount * price
+        return equity
+
     def _check_daily_drawdown(self) -> bool:
         max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
-        if self.starting_balance > 0:
-            dd_pct = (
-                (self.starting_balance - self.current_balance)
-                / self.starting_balance * 100
+        if self.starting_balance <= 0:
+            return False
+        try:
+            equity = self._account_equity()
+        except Exception as exc:
+            logger.critical("Equity valuation failed; circuit breaker is fail-closed: %s", exc)
+            return True
+        self.current_balance = equity
+        dd_pct = (self.starting_balance - equity) / self.starting_balance * 100
+        if dd_pct >= max_dd:
+            logger.critical(
+                "🛑 CIRCUIT BREAKER: equity drawdown %.2f%% >= %.2f%%",
+                dd_pct, max_dd,
             )
-            if dd_pct >= max_dd:
-                logger.critical(
-                    "🛑 CIRCUIT BREAKER: drawdown %.2f%% >= %.2f%%", dd_pct, max_dd
-                )
-                return True
+            return True
         return False
 
     # ──────────────────────────────────────────────────────────────────
@@ -788,6 +815,8 @@ class TradingBot:
 
         for symbol, pos in list(self.positions.items()):
             try:
+                if not self._refresh_exchange_protection_status(symbol, pos):
+                    continue
                 ticker = self.exchange.get_ticker(symbol)
                 current_price = float(
                     ticker.get("last") or ticker.get("close") or 0
@@ -818,8 +847,18 @@ class TradingBot:
                     except Exception:
                         pass
 
+                # Binance OCO is the authoritative stop/target on the exchange.
+                # Until Binance exposes a verified atomic OCO amend operation,
+                # never move only the local stop: that would create a false
+                # protection state after a process/network interruption.
+                exchange_managed_protection = bool(
+                    pos.get("protection_order_list_id")
+                    and str(getattr(self.config, "exchange", "")).lower() == "binance"
+                )
+                if exchange_managed_protection:
+                    pos["trailing_sync_status"] = "disabled_until_atomic_oco_replace"
                 # ── Break-Even (R-multiple based) ─────────────────
-                if not pos.get("break_even_active"):
+                if not exchange_managed_protection and not pos.get("break_even_active"):
                     be_r     = float(getattr(self.config, "breakeven_at_r", 0.0))
                     sl_dist  = abs(entry - float(pos["stop_loss"]))
                     if be_r > 0 and sl_dist > 0:
@@ -837,7 +876,7 @@ class TradingBot:
                         logger.info("🛡️ Break-Even activated for %s", symbol)
 
                 # ── Trailing Stop ─────────────────────────────────
-                if getattr(self.config, "trailing_stop", True):
+                if not exchange_managed_protection and getattr(self.config, "trailing_stop", True):
                     trail_trigger  = float(
                         getattr(self.config, "trailing_activation_pct", 2.0)
                     )
@@ -875,6 +914,115 @@ class TradingBot:
 
             except Exception as e:
                 logger.error("Error checking position %s: %s", symbol, e)
+
+    def _refresh_exchange_protection_status(self, symbol: str, pos: Dict[str, Any]) -> bool:
+        """Check native Binance OCO state; return False when reconciliation is required."""
+        list_id = pos.get("protection_order_list_id")
+        if not list_id or str(getattr(self.config, "exchange", "")).lower() != "binance":
+            return True
+        getter = getattr(self.exchange, "get_protective_oco_status", None)
+        if not callable(getter):
+            self.recovery_required = True
+            pos["protection_status"] = "status_query_unsupported"
+            self._persist_state()
+            return False
+        try:
+            status = getter(symbol, str(list_id))
+        except Exception as exc:
+            self.recovery_required = True
+            pos["protection_status"] = "status_query_unknown"
+            pos["protection_error"] = str(exc)[:300]
+            self._persist_state()
+            logger.critical("Cannot verify Binance OCO for %s; trading halted.", symbol)
+            return False
+
+        list_status = str(
+            status.get("listOrderStatus") or status.get("listStatusType") or ""
+        ).upper()
+        if list_status in {"EXECUTING", "NEW"}:
+            return True
+        if list_status in {"ALL_DONE", "DONE", "REJECT"}:
+            reports = status.get("orderReports") or status.get("orders") or []
+            filled_ids = []
+            for item in reports:
+                if not isinstance(item, dict):
+                    continue
+                order_id = item.get("orderId") or item.get("id")
+                if order_id is not None:
+                    filled_ids.append(str(order_id))
+            history = self.exchange.get_order_history(symbol, limit=100)
+            fills = [
+                item for item in history
+                if str(item.get("order_id") or "") in filled_ids
+                and str(item.get("status") or "").lower() in {"closed", "filled"}
+                and float(item.get("executed_qty") or 0) > 0
+            ]
+            if len(fills) == 1:
+                fill = fills[0]
+                qty = float(fill.get("executed_qty") or 0)
+                price = float(fill.get("executed_price") or 0)
+                if qty > 0 and price > 0 and qty + 1e-9 >= float(pos.get("quantity") or 0):
+                    self._finalize_exchange_protective_fill(symbol, pos, qty, price, fill.get("fee"))
+                    return False
+            self.recovery_required = True
+            pos["protection_status"] = "triggered_reconciliation_required"
+            pos["protection_terminal_status"] = list_status
+            self._persist_state()
+            logger.critical(
+                "Binance OCO for %s is terminal but the exact exit fill is not safely attributable; manual reconciliation required.",
+                symbol,
+            )
+            return False
+
+        self.recovery_required = True
+        pos["protection_status"] = "unexpected_exchange_status"
+        pos["protection_terminal_status"] = list_status or "MISSING"
+        self._persist_state()
+        logger.critical("Unexpected Binance OCO status for %s: %s", symbol, list_status)
+        return False
+
+    def _finalize_exchange_protective_fill(
+        self, symbol: str, pos: Dict[str, Any], executed_qty: float,
+        exit_price: float, exchange_fee: Any = None,
+    ) -> None:
+        """Record a fully executed native OCO exit without submitting a second sell."""
+        quantity = float(pos.get("quantity") or 0)
+        if executed_qty + 1e-9 < quantity:
+            self.recovery_required = True
+            pos["protection_status"] = "partial_exit_reconciliation_required"
+            self._persist_state()
+            return
+        entry = float(pos["entry_price"])
+        gross = (exit_price - entry) * executed_qty
+        configured_fee = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+        fee_value = None
+        if isinstance(exchange_fee, dict):
+            fee_value = exchange_fee.get("cost")
+        try:
+            exit_fee = float(fee_value) if fee_value is not None else exit_price * executed_qty * configured_fee
+        except (TypeError, ValueError):
+            exit_fee = exit_price * executed_qty * configured_fee
+        entry_fee = entry * executed_qty * configured_fee
+        net = gross - entry_fee - exit_fee
+        with self.lock:
+            self.positions.pop(symbol, None)
+            self.total_pnl += net
+            self.pending_orders = {
+                key: value for key, value in self.pending_orders.items()
+                if not (
+                    value.get("kind") == "binance_spot_oco"
+                    and value.get("symbol") == symbol
+                )
+            }
+            if not self.positions and not self.pending_orders:
+                self.recovery_required = False
+            self._persist_state()
+        log_trade({
+            "symbol": symbol, "side": pos.get("side", "long"),
+            "price": exit_price, "pnl": net, "action": "close",
+            "reason": "exchange_oco", "trade_id": pos.get("trade_id", ""),
+        }, self.trade_log_file)
+        logger.info("Binance OCO exit reconciled for %s at %.8f; net PnL %.4f", symbol, exit_price, net)
 
     def _close_position(self, symbol: str, reason: str = "manual") -> None:
         with self.lock:
@@ -975,6 +1123,13 @@ class TradingBot:
             if intent_key in self.pending_orders:
                 self.pending_orders[intent_key]["status"] = "partial_close_review"
             self.recovery_required = True
+            # Re-protect the remaining confirmed exposure after the old OCO
+            # was cancelled for this close attempt. Never leave the remainder
+            # relying only on local stop checks.
+            try:
+                self._install_exchange_protection(symbol, pos)
+            except Exception as exc:
+                logger.critical("Remaining quantity for %s is not protected: %s", symbol, exc)
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
@@ -1545,8 +1700,6 @@ class TradingBot:
         if not self.exchange:
             return
         try:
-            self.current_balance = float(
-                self.exchange.get_balance(self.config.quote_currency)
-            )
-        except Exception:
-            pass
+            self.current_balance = self._account_equity()
+        except Exception as exc:
+            logger.error("Could not update account equity: %s", exc)
