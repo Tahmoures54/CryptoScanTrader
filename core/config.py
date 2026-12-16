@@ -138,6 +138,10 @@ BACKUP_MARKER_FILE:   str = os.path.join(APPDATA_DIR, "trial_marker.enc")
 # آدرس کیف پول ترون شما (برای راحتی به صورت متن واضح قرار داده شد)
 WALLET_ADDRESS: str = "TYnrKkYasGJ3ZpqX7TCzr2jtdf8gjgks76"
 
+# TronScan Mainnet API key (recommended/required for normal production QPS).
+# Set TRONSCAN_API_KEY in the build/runtime environment; never commit the key.
+TRONSCAN_API_KEY: str = os.environ.get("TRONSCAN_API_KEY", "").strip()
+
 # Contract ID توکن تتر در شبکه ترون (USDT TRC20)
 _USDT_ENC:   str = "QBMADgZJHx4YHBYMHA0TGBQ="
 USDT_TOKEN_ID:  str = _safe_decode(_OBFUS_KEY, _USDT_ENC,   "USDT_TOKEN_ID")
