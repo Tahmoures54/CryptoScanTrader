@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import pandas as pd
 from learning.learner import TradeLearner
 from core.utils import safe_float, is_valid_number
+from core.config import APPDATA_DIR, ensure_appdata_dir
 
 # برای fallback کیفیت
 try:
@@ -42,8 +43,7 @@ except Exception:
     _compute_quality = None
 
 logger = logging.getLogger(__name__)
-_SCRIPT_DIR = Path(__file__).resolve().parent
-_DATA_DIR = _SCRIPT_DIR / "data"
+_DATA_DIR = Path(ensure_appdata_dir())
 _DB_PATH = str(_DATA_DIR / "signal_log.db")
 _CONFIG_PATH = str(_DATA_DIR / "bot_config.json")
 _TS_FMT = "%Y-%m-%d %H:%M:%S"
@@ -59,8 +59,10 @@ class SignalTracker:
     # ══════════════════════════════════════════════════════════════════
     def __init__(self, learner=None, max_open_trades=3, min_volume_24h=100_000.0,
                  min_market_cap=10_000_000.0, account_balance=1_000.0,
-                 risk_per_trade_pct=2.0):
-        self.db_path = _DB_PATH
+                 risk_per_trade_pct=2.0, db_filename=None):
+        self.db_path = (
+            str(Path(APPDATA_DIR) / db_filename) if db_filename else _DB_PATH
+        )
         self._lock = threading.Lock()
         self.learner = learner or TradeLearner()
         # ── capital ────────────────────────────────────────────────────
@@ -837,7 +839,8 @@ class SignalTracker:
         params.setdefault("trail_distance_pct", risk.get("trailing_distance_pct", 1.0))
         return SignalTracker._evaluate_trade(
             side=side, entry=entry, cur_price=cur, stop=cur_sl, extreme=None,
-            signal=signal, params=params, size=size)
+            signal=signal, params=params, size=size,
+            current_adx=safe_float(risk.get("adx")) or 20.0)
 
     # ══════════════════════════════════════════════════════════════════
     #  OPEN TRADE MANAGEMENT
