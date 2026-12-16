@@ -285,6 +285,11 @@ class TradingBot:
             "created_at": datetime.now().isoformat(),
         }
         self._persist_state()
+        if self.recovery_required:
+            self.pending_orders[intent_key]["status"] = "intent_persistence_failed"
+            raise RuntimeError(
+                "Could not durably persist the order intent; no exchange request was sent."
+            )
         try:
             result = self.exchange.place_order(
                 symbol=symbol,
