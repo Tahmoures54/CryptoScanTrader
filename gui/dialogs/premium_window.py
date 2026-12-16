@@ -260,7 +260,14 @@ class PremiumWindow(BaseDialog):
         if summary.get("is_premium"):
             days = summary.get("plan_days_left")
             raw_plan = summary.get("plan", "Premium")
-            plan_label = raw_plan.replace("months", " month(s)")
+            if raw_plan.endswith("months"):
+                month_count = raw_plan[:-6]
+                plan_label = (
+                    f"{month_count} month" if month_count == "1"
+                    else f"{month_count} months"
+                )
+            else:
+                plan_label = raw_plan.title()
             text = f"Premium active: {plan_label}"
             if days is not None:
                 text += f" · {days} day(s) remaining"
