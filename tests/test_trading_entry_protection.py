@@ -26,6 +26,7 @@ def _bot(monkeypatch, fill_qty=1.0, status="closed"):
             "executed_price": 101.0,
             "executed_qty": fill_qty,
             "status": status,
+            "fee": {"cost": 0.101, "currency": "USDT"},
         }),
         place_protective_oco=Mock(return_value={"order_list_id": "oco-1"}),
         cancel_order=Mock(return_value={"status": "canceled"}),
@@ -34,6 +35,7 @@ def _bot(monkeypatch, fill_qty=1.0, status="closed"):
             "executed_price": 101.0,
             "executed_qty": fill_qty,
             "status": "canceled",
+            "fee": {"cost": 0.101, "currency": "USDT"},
         }),
     )
     bot.positions = {}
@@ -84,3 +86,34 @@ def test_confirmed_entry_installs_exchange_protection(monkeypatch):
 
     bot.exchange.place_protective_oco.assert_called_once()
     assert bot.positions["BTC/USDT"]["protection_status"] == "active"
+
+
+
+def test_fee_conversion_uses_exchange_reported_quote_commission():
+    fee = TradingBot._fee_in_quote(
+        {"fee": {"cost": 0.25, "currency": "USDT"}},
+        "BTC/USDT",
+        100.0,
+        "USDT",
+    )
+    assert fee == 0.25
+
+
+def test_fee_conversion_values_base_asset_commission_at_fill_price():
+    fee = TradingBot._fee_in_quote(
+        {"fees": [{"cost": 0.001, "currency": "BTC"}]},
+        "BTC/USDT",
+        100_000.0,
+        "USDT",
+    )
+    assert fee == 100.0
+
+
+def test_fee_conversion_refuses_unknown_fee_currency_or_missing_fee():
+    assert TradingBot._fee_in_quote(
+        {"fee": {"cost": 1.0, "currency": "BNB"}},
+        "BTC/USDT",
+        100.0,
+        "USDT",
+    ) is None
+    assert TradingBot._fee_in_quote({}, "BTC/USDT", 100.0, "USDT") is None
