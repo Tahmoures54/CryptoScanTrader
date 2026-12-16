@@ -1,0 +1,961 @@
+"""
+Enhanced Spot Trading Bot — v3.3.0
+────────────────────────────────────────────────────────────────────────────
+FIXES vs v3.2
+─────────────
+1. CRITICAL: record_entry حالا کل last_row را پاس می‌دهد (نه 3 کلید)
+   تا learner به تمام اندیکاتورها دسترسی داشته باشد.
+2. CRITICAL: entry_price از get_ticker/ask گرفته می‌شود — نه last_row["Price"]
+3. CRITICAL: کارمزد (fee) در محاسبه PnL واقعی کسر می‌شود.
+4. breakeven_at_r، min_reward_risk، cooldown_after_loss_min،
+   max_hold_minutes و max_new_entries_per_cycle از کانفیگ خوانده می‌شوند.
+5. cooldown جداگانه بعد از ضرر / سود / invalidation.
+6. time-stop (max_hold_minutes) اعمال می‌شود.
+7. SimulatorClient با history_interval و fee_rate مقداردهی می‌شود.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+import pandas as pd
+
+from analysis.indicators_integration import enrich_market_data
+from learning.analyzer import FailureAnalyzer
+from learning.learner import TradeLearner
+
+from .bot_config import BotConfig, load_config, validate_config
+from .exchange_base import ExchangeBase
+from .utils import (
+    calculate_position_size,
+    calculate_stop_loss,
+    calculate_take_profit,
+    is_valid_number,
+    log_trade,
+    load_trade_history,
+)
+
+logger = logging.getLogger("TradingBot")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Singleton Registry
+# ══════════════════════════════════════════════════════════════════════
+
+class _BotRegistry:
+    _lock     = threading.Lock()
+    _instance: Optional["TradingBot"] = None
+
+    @classmethod
+    def get(
+        cls,
+        config: Optional[BotConfig] = None,
+        learner: Optional[TradeLearner] = None,
+        auto_start: bool = False,
+    ) -> "TradingBot":
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = object.__new__(TradingBot)
+                cls._instance._initialize(
+                    config=config, learner=learner, auto_start=auto_start
+                )
+            return cls._instance
+
+    @classmethod
+    def release(cls) -> None:
+        with cls._lock:
+            if cls._instance is not None:
+                try:
+                    if cls._instance.running:
+                        cls._instance.stop()
+                except Exception as e:
+                    logger.error("BotRegistry.release: %s", e)
+                cls._instance = None
+
+
+# ══════════════════════════════════════════════════════════════════════
+# TradingBot
+# ══════════════════════════════════════════════════════════════════════
+
+class TradingBot:
+    """Spot-only trading bot — full analysis, risk, AI learning & confirmation."""
+
+    @classmethod
+    def get_instance(
+        cls,
+        config: Optional[BotConfig] = None,
+        learner: Optional[TradeLearner] = None,
+        auto_start: bool = False,
+    ) -> "TradingBot":
+        return _BotRegistry.get(config=config, learner=learner, auto_start=auto_start)
+
+    @classmethod
+    def release_instance(cls) -> None:
+        _BotRegistry.release()
+
+    @classmethod
+    def current_instance(cls) -> Optional["TradingBot"]:
+        return _BotRegistry._instance
+
+    def __init__(self, *args, **kwargs):
+        raise RuntimeError("Use TradingBot.get_instance()")
+
+    # ──────────────────────────────────────────────────────────────────
+    # Initialization
+    # ──────────────────────────────────────────────────────────────────
+
+    def _initialize(
+        self,
+        config: Optional[BotConfig] = None,
+        learner: Optional[TradeLearner] = None,
+        auto_start: bool = False,
+    ) -> None:
+        self.config: BotConfig = config if config is not None else load_config()
+        self.exchange: Optional[ExchangeBase] = None
+        self.running      = False
+        self._stop_event  = threading.Event()
+        self.thread: Optional[threading.Thread] = None
+        self.lock         = threading.RLock()
+
+        # State
+        self.positions:     Dict[str, Dict] = {}
+        self.pending_orders: Dict[str, Dict] = {}
+        self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
+        self.trade_history  = load_trade_history(self.trade_log_file)
+
+        self.starting_balance = 0.0
+        self.current_balance  = 0.0
+        self.total_pnl        = 0.0
+
+        # Per-symbol entry cooldown
+        self._last_entry_attempt_ts: Dict[str, float] = {}
+        # Global cooldown (after loss / win / invalidation)
+        self._global_cooldown_until: float = 0.0
+        # Entries opened in the current scan cycle
+        self._entries_this_cycle: int = 0
+
+        # AI Learning
+        self.learning_enabled = getattr(self.config, "enable_learning", True)
+        if self.learning_enabled:
+            self.learner  = learner or TradeLearner()
+            self.analyzer = FailureAnalyzer(self.learner)
+            logger.info("✅ AI Learning System initialized")
+        else:
+            self.learner  = None
+            self.analyzer = None
+
+        errors = validate_config(self.config)
+        if errors:
+            raise ValueError(f"Invalid bot configuration: {errors[0]}")
+
+        self._init_exchange()
+        if not self.exchange:
+            raise RuntimeError("Exchange initialization failed")
+
+        # Resolve trading pairs
+        self.trading_pairs_resolved: Dict[str, str] = {}
+        for s in (getattr(self.config, "trading_pairs", None) or []):
+            try:
+                self.trading_pairs_resolved[s] = self.exchange.resolve_symbol(s)
+            except Exception:
+                logger.warning("Could not resolve configured pair %s", s)
+
+        if auto_start:
+            self.start()
+
+    def _init_exchange(self) -> None:
+        exchange_id = (
+            getattr(self.config, "exchange", "") or "simulator"
+        ).strip().lower()
+        quote = (
+            getattr(self.config, "quote_currency", "USDT") or "USDT"
+        ).strip().upper()
+
+        if exchange_id == "simulator":
+            from .exchange_simulator import SimulatorClient
+            self.exchange = SimulatorClient(
+                quote_currency    = quote,
+                symbols           = getattr(self.config, "trading_pairs", []),
+                # v3.3: اطمینان از هماهنگی interval تاریخچه با کانفیگ
+                history_interval  = getattr(self.config, "candle_interval", "15m"),
+                # v3.3: کارمزد واقعی از کانفیگ
+                fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
+            )
+        else:
+            from .exchange_ccxt import CCXTClient
+            self.exchange = CCXTClient(
+                exchange_id = exchange_id,
+                api_key     = self.config.api_key,
+                api_secret  = self.config.api_secret,
+                testnet     = self.config.testnet,
+                futures     = False,
+                quote_currency = quote,
+            )
+
+        try:
+            self.starting_balance = float(self.exchange.get_balance(quote))
+            self.current_balance  = self.starting_balance
+            logger.info("Starting balance: %.2f %s", self.starting_balance, quote)
+        except Exception as e:
+            logger.warning("Could not fetch initial balance: %s", e)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Lifecycle
+    # ──────────────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        with self.lock:
+            if self.running:
+                return
+            self._stop_event.clear()
+            self.running = True
+            self.thread  = threading.Thread(
+                target=self._run_loop_guarded,
+                daemon=True,
+                name="TradingBot-Loop",
+            )
+            self.thread.start()
+            logger.info("🚀 SmartBot Engine Started (Spot Only)")
+
+    def stop(self) -> None:
+        with self.lock:
+            if not self.running:
+                return
+            self.running = False
+            self._stop_event.set()
+        if (
+            self.thread
+            and self.thread.is_alive()
+            and self.thread != threading.current_thread()
+        ):
+            self.thread.join(timeout=10)
+        with self.lock:
+            self.positions.clear()
+            self.pending_orders.clear()
+            self._last_entry_attempt_ts.clear()
+        logger.info("⏹️ SmartBot Engine Stopped")
+
+    def get_status(self) -> Dict[str, Any]:
+        with self.lock:
+            return {
+                "running":         self.running,
+                "positions":       dict(self.positions),
+                "current_balance": self.current_balance,
+                "total_pnl":       self.total_pnl,
+                "open_count":      len(self.positions),
+                "pending_count":   len(self.pending_orders),
+            }
+
+    # ──────────────────────────────────────────────────────────────────
+    # Main Loop
+    # ──────────────────────────────────────────────────────────────────
+
+    def _run_loop_guarded(self) -> None:
+        try:
+            self._run_loop()
+        except Exception as e:
+            logger.exception("💥 Fatal error in bot thread: %s", e)
+        finally:
+            with self.lock:
+                self.running = False
+
+    def _run_loop(self) -> None:
+        while self.running and not self._stop_event.is_set():
+            try:
+                # شبیه‌ساز را جلو ببر (time-aware)
+                if hasattr(self.exchange, "update_prices"):
+                    from .exchange_simulator import SimulatorClient
+                    interval_ms = SimulatorClient.INTERVAL_MAP.get(
+                        self.config.candle_interval, 900_000
+                    )
+                    self.exchange.update_prices(interval_ms)
+
+                # Circuit breaker
+                if self._check_daily_drawdown():
+                    logger.critical("🛑 Max drawdown reached. Bot halted.")
+                    break
+
+                # ریست شمارنده ورودهای هر سیکل
+                self._entries_this_cycle = 0
+
+                self._check_positions()
+                self._process_pending_orders()
+                self._scan_for_signals()
+                self._update_performance()
+
+            except Exception as e:
+                logger.error("Error in bot loop: %s", e)
+
+            interval = max(1, getattr(self.config, "check_interval_seconds", 60))
+            for _ in range(interval):
+                if not self.running or self._stop_event.is_set():
+                    break
+                time.sleep(1)
+
+    def _check_daily_drawdown(self) -> bool:
+        max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
+        if self.starting_balance > 0:
+            dd_pct = (
+                (self.starting_balance - self.current_balance)
+                / self.starting_balance * 100
+            )
+            if dd_pct >= max_dd:
+                logger.critical(
+                    "🛑 CIRCUIT BREAKER: drawdown %.2f%% >= %.2f%%", dd_pct, max_dd
+                )
+                return True
+        return False
+
+    # ──────────────────────────────────────────────────────────────────
+    # Position Management
+    # ──────────────────────────────────────────────────────────────────
+
+    def _check_positions(self) -> None:
+        if not self.exchange:
+            return
+
+        now      = datetime.now()
+        max_hold = int(getattr(self.config, "max_hold_minutes", 0))
+
+        for symbol, pos in list(self.positions.items()):
+            try:
+                ticker = self.exchange.get_ticker(symbol)
+                current_price = float(
+                    ticker.get("last") or ticker.get("close") or 0
+                )
+                if not is_valid_number(current_price) or current_price <= 0:
+                    continue
+
+                side  = pos.get("side", "long")
+                entry = float(pos["entry_price"])
+                pnl_pct = (
+                    (current_price - entry) / entry * 100
+                    if side == "long"
+                    else (entry - current_price) / entry * 100
+                )
+
+                # ── Time-Stop ─────────────────────────────────────
+                if max_hold > 0:
+                    try:
+                        entry_time = datetime.fromisoformat(pos["entry_time"])
+                        elapsed    = (now - entry_time).total_seconds() / 60.0
+                        if elapsed >= max_hold:
+                            logger.info(
+                                "⏱️ Time-stop triggered for %s (held %.0f min)",
+                                symbol, elapsed,
+                            )
+                            self._close_position(symbol, reason="time_stop")
+                            continue
+                    except Exception:
+                        pass
+
+                # ── Break-Even (R-multiple based) ─────────────────
+                if not pos.get("break_even_active"):
+                    be_r     = float(getattr(self.config, "breakeven_at_r", 0.0))
+                    sl_dist  = abs(entry - float(pos["stop_loss"]))
+                    if be_r > 0 and sl_dist > 0:
+                        be_trigger_pct = be_r * (sl_dist / entry) * 100
+                    else:
+                        be_trigger_pct = float(
+                            getattr(self.config, "break_even_pct", 1.5)
+                        )
+
+                    if pnl_pct >= be_trigger_pct:
+                        pos["stop_loss"] = (
+                            entry * 1.002 if side == "long" else entry * 0.998
+                        )
+                        pos["break_even_active"] = True
+                        logger.info("🛡️ Break-Even activated for %s", symbol)
+
+                # ── Trailing Stop ─────────────────────────────────
+                if getattr(self.config, "trailing_stop", True):
+                    trail_trigger  = float(
+                        getattr(self.config, "trailing_activation_pct", 2.0)
+                    )
+                    trail_distance = float(
+                        pos.get(
+                            "trailing_distance_pct",
+                            getattr(
+                                self.config,
+                                "trailing_distance_pct",
+                                getattr(self.config, "stop_loss_percent", 2.0),
+                            ),
+                        )
+                    )
+                    if pnl_pct >= trail_trigger:
+                        if side == "long":
+                            highest = float(pos.setdefault("highest_price", entry))
+                            if current_price > highest:
+                                pos["highest_price"] = current_price
+                                new_sl = current_price * (1 - trail_distance / 100.0)
+                                if new_sl > pos["stop_loss"]:
+                                    pos["stop_loss"] = new_sl
+
+                # ── SL / TP ───────────────────────────────────────
+                if (side == "long" and current_price <= pos["stop_loss"]) or (
+                    side == "short" and current_price >= pos["stop_loss"]
+                ):
+                    self._close_position(symbol, reason="stop_loss")
+                elif (side == "long" and current_price >= pos["take_profit"]) or (
+                    side == "short" and current_price <= pos["take_profit"]
+                ):
+                    self._close_position(symbol, reason="take_profit")
+
+            except Exception as e:
+                logger.error("Error checking position %s: %s", symbol, e)
+
+    def _close_position(self, symbol: str, reason: str = "manual") -> None:
+        with self.lock:
+            pos = self.positions.get(symbol)
+        if not pos:
+            return
+
+        exchange_side = "sell" if pos["side"] == "long" else "buy"
+        qty           = pos["quantity"]
+        fee_rate      = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+
+        logger.info(
+            "📉 Closing %s on %s (%s)", pos["side"].upper(), symbol, reason
+        )
+        try:
+            order = self.exchange.place_order(
+                symbol=symbol, side=exchange_side,
+                order_type="market", quantity=qty,
+            )
+        except Exception as e:
+            logger.error("Failed to close position for %s: %s", symbol, e)
+            return
+
+        exit_price = float(order.get("executed_price") or pos["entry_price"])
+
+        # v3.3: کارمزد هر دو طرف معامله
+        entry_fee  = pos["entry_price"] * qty * fee_rate
+        exit_fee   = exit_price         * qty * fee_rate
+        gross_pnl  = (
+            (exit_price - pos["entry_price"]) * qty
+            if pos["side"] == "long"
+            else (pos["entry_price"] - exit_price) * qty
+        )
+        net_pnl = gross_pnl - entry_fee - exit_fee
+        pnl_pct = (
+            (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
+            if pos["side"] == "long"
+            else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
+        )
+
+        with self.lock:
+            self.total_pnl += net_pnl
+            self.positions.pop(symbol, None)
+
+        icon = "✅" if net_pnl > 0 else "❌"
+        logger.info(
+            "%s Closed %s @ %.6f | gross=%.2f fee=%.2f net=%.2f (%.2f%%)",
+            icon, symbol, exit_price,
+            gross_pnl, entry_fee + exit_fee, net_pnl, pnl_pct,
+        )
+
+        # ── Cooldown بعد از نتیجه ─────────────────────────────────
+        if reason == "stop_loss":
+            cd_min = int(getattr(self.config, "cooldown_after_loss_min", 0))
+            if cd_min > 0:
+                self._global_cooldown_until = time.time() + cd_min * 60
+                logger.info("⏳ Cooldown after loss: %d min", cd_min)
+        elif reason == "take_profit":
+            cd_min = int(getattr(self.config, "cooldown_after_win_min", 0))
+            if cd_min > 0:
+                self._global_cooldown_until = time.time() + cd_min * 60
+                logger.info("⏳ Cooldown after win: %d min", cd_min)
+
+        log_trade(
+            {
+                "symbol":   symbol,
+                "side":     pos["side"],
+                "price":    exit_price,
+                "pnl":      net_pnl,
+                "action":   "close",
+                "reason":   reason,
+                "trade_id": pos.get("trade_id", ""),
+            },
+            self.trade_log_file,
+        )
+
+        # AI: ثبت خروج
+        if self.learning_enabled and self.learner:
+            trade_id = pos.get("trade_id", "")
+            if trade_id:
+                try:
+                    self.learner.record_exit(
+                        trade_id, exit_price, exit_reason=reason
+                    )
+                except Exception as e:
+                    logger.error("record_exit failed: %s", e)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Pending Confirmation Orders
+    # ──────────────────────────────────────────────────────────────────
+
+    def _process_pending_orders(self) -> None:
+        now = datetime.now()
+        for order_id, order in list(self.pending_orders.items()):
+
+            # منقضی شده
+            if now >= order["expires_at"]:
+                logger.info("Pending order expired for %s", order["symbol"])
+                del self.pending_orders[order_id]
+                # کول‌داون invalidation
+                cd_min = int(
+                    getattr(self.config, "cooldown_after_invalidation_min", 0)
+                )
+                if cd_min > 0:
+                    self._global_cooldown_until = time.time() + cd_min * 60
+                continue
+
+            try:
+                ticker    = self.exchange.get_ticker(order["symbol"])
+                cur_price = float(
+                    ticker.get("last") or ticker.get("close") or 0
+                )
+            except Exception:
+                continue
+
+            conf_price  = order["entry_price"] * (
+                1 + order["confirmation_pct"] / 100
+            )
+            inval_price = order["entry_price"] * (
+                1 - order["invalidation_pct"] / 100
+            )
+
+            if cur_price >= conf_price:
+                logger.info(
+                    "✅ Confirming entry for %s at %.6f",
+                    order["symbol"], cur_price,
+                )
+                self._execute_confirmed_order(order, cur_price)
+                del self.pending_orders[order_id]
+
+            elif cur_price <= inval_price:
+                logger.info(
+                    "❌ Invalidating pending order for %s", order["symbol"]
+                )
+                del self.pending_orders[order_id]
+                cd_min = int(
+                    getattr(self.config, "cooldown_after_invalidation_min", 0)
+                )
+                if cd_min > 0:
+                    self._global_cooldown_until = time.time() + cd_min * 60
+
+    def _execute_confirmed_order(
+        self, order: Dict, current_price: float
+    ) -> None:
+        try:
+            balance = float(
+                self.exchange.get_balance(self.config.quote_currency)
+            )
+        except Exception:
+            balance = self.current_balance
+
+        sl  = order["stop_loss_price"]
+        tp  = order["take_profit_price"]
+        qty = calculate_position_size(
+            symbol            = order["symbol"],
+            entry_price       = current_price,
+            balance           = balance,
+            risk_percent      = self.config.risk_per_trade,
+            stop_loss_percent = self.config.stop_loss_percent,
+            mode              = getattr(self.config, "position_size_mode", "risk_percent"),
+            fixed_amount      = getattr(self.config, "fixed_position_quote", 100.0),
+        )
+        if qty <= 0:
+            logger.warning(
+                "Calculated qty <= 0 for confirmed %s — skipping.", order["symbol"]
+            )
+            return
+
+        try:
+            self.exchange.place_order(
+                symbol=order["symbol"], side="buy",
+                order_type="market", quantity=qty,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to execute confirmed order for %s: %s",
+                order["symbol"], e,
+            )
+            return
+
+        trade_id = str(uuid.uuid4())
+        with self.lock:
+            self.positions[order["symbol"]] = {
+                "trade_id":            trade_id,
+                "side":                "long",
+                "entry_price":         current_price,
+                "quantity":            qty,
+                "stop_loss":           sl,
+                "take_profit":         tp,
+                "highest_price":       current_price,
+                "break_even_active":   False,
+                "entry_time":          datetime.now().isoformat(),
+                "trailing_distance_pct": float(
+                    getattr(self.config, "trailing_distance_pct", 1.5)
+                ),
+            }
+
+        log_trade(
+            {
+                "symbol":   order["symbol"],
+                "side":     "long",
+                "price":    current_price,
+                "action":   "open",
+                "trade_id": trade_id,
+            },
+            self.trade_log_file,
+        )
+        logger.info(
+            "📈 Opened (confirmed) LONG %s @ %.6f | Qty=%.4f SL=%.6f TP=%.6f",
+            order["symbol"], current_price, qty, sl, tp,
+        )
+
+        # v3.3: پاس دادن کل indicators به learner
+        if self.learning_enabled and self.learner:
+            try:
+                self.learner.record_entry(
+                    trade_id      = trade_id,
+                    symbol        = order["symbol"],
+                    side          = "long",
+                    entry_price   = current_price,
+                    stop_loss     = sl,
+                    take_profit   = tp,
+                    position_size = qty,
+                    indicators    = order.get("indicators", {}),  # ← کل last_row
+                    market_data   = order.get("market_data",  {}),
+                )
+            except Exception as e:
+                logger.error("record_entry failed: %s", e)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Signal Scanning
+    # ──────────────────────────────────────────────────────────────────
+
+    def _scan_for_signals(self) -> None:
+        if not getattr(self.config, "enable_auto_trading", False):
+            return
+
+        # بررسی سقف پوزیشن‌های باز
+        active_count = len(self.positions) + len(self.pending_orders)
+        if active_count >= getattr(self.config, "max_open_positions", 3):
+            return
+
+        # کول‌داون سراسری
+        remaining_cd = self._global_cooldown_until - time.time()
+        if remaining_cd > 0:
+            logger.debug(
+                "Global cooldown active: %.0f sec remaining", remaining_cd
+            )
+            return
+
+        max_new = int(getattr(self.config, "max_new_entries_per_cycle", 99))
+        min_rr  = float(getattr(self.config, "min_reward_risk", 0.0))
+
+        for raw_symbol, resolved_symbol in self.trading_pairs_resolved.items():
+
+            if self._entries_this_cycle >= max_new:
+                logger.debug("max_new_entries_per_cycle (%d) reached.", max_new)
+                break
+
+            # اگر پوزیشن یا سفارش pending روی این نماد هست، رد شو
+            if resolved_symbol in self.positions:
+                continue
+            if resolved_symbol in [
+                o["symbol"] for o in self.pending_orders.values()
+            ]:
+                continue
+
+            # کول‌داون per-symbol
+            cooldown = getattr(self.config, "entry_cooldown_seconds", 300)
+            if (
+                time.time() - self._last_entry_attempt_ts.get(resolved_symbol, 0)
+            ) < cooldown:
+                continue
+
+            self._last_entry_attempt_ts[resolved_symbol] = time.time()
+
+            try:
+                # ── دریافت کندل‌ها ────────────────────────────────
+                klines = self.exchange.get_klines(
+                    resolved_symbol,
+                    interval=self.config.candle_interval,
+                    limit=100,
+                )
+                if not klines or len(klines) < 30:
+                    continue
+
+                df = pd.DataFrame(klines)
+
+                # ── غنی‌سازی داده: اندیکاتور + سیگنال + ریسک ─────
+                enriched_df = enrich_market_data(
+                    df,
+                    calculate_signals = True,
+                    calculate_risk    = True,
+                    strategy          = self.config.strategy,
+                    min_candles       = getattr(
+                        self.config, "min_candles_warmup", 50
+                    ),
+                    timeframe         = self.config.candle_interval,
+                    symbol            = raw_symbol,
+                )
+                if enriched_df.empty:
+                    continue
+
+                last_row = enriched_df.iloc[-1].to_dict()
+                signal   = last_row.get("Signal", "Neutral")
+                if signal not in ("Buy Signal", "Strong Buy"):
+                    continue
+
+                # ── فیلتر ریسک ────────────────────────────────────
+                risk_level = last_row.get(
+                    "risk_level", last_row.get("Risk", "Medium")
+                )
+                blocked_levels = list(
+                    getattr(
+                        self.config, "blocked_risk_levels", ["High", "Extreme"]
+                    )
+                )
+                if risk_level in blocked_levels:
+                    logger.info(
+                        "⛔ Skipping %s — risk level %s", raw_symbol, risk_level
+                    )
+                    continue
+
+                # ── AI Validation ─────────────────────────────────
+                if self.learning_enabled and self.learner:
+                    validation = self.learner.validate_signal(
+                        last_row,
+                        {"btc_change_24h": last_row.get("btc_change_24h", 0)},
+                        "long",
+                    )
+                    if not validation["allowed"]:
+                        logger.info(
+                            "🚫 AI blocked %s: %s",
+                            raw_symbol,
+                            [b.get("type") for b in validation.get("blocked_by", [])],
+                        )
+                        continue
+                    if validation.get("warnings"):
+                        logger.debug(
+                            "⚠️ AI warnings for %s: %s",
+                            raw_symbol,
+                            [w.get("type") for w in validation["warnings"]],
+                        )
+
+                # ── قیمت واقعی ورود از ask ────────────────────────
+                ticker = self.exchange.get_ticker(resolved_symbol)
+                entry_price = float(
+                    ticker.get("ask")
+                    or ticker.get("last")
+                    or ticker.get("close")
+                    or 0
+                )
+                if not is_valid_number(entry_price) or entry_price <= 0:
+                    logger.warning(
+                        "Invalid entry price for %s — skipping", raw_symbol
+                    )
+                    continue
+
+                sl = calculate_stop_loss(
+                    entry_price, self.config.stop_loss_percent, "long"
+                )
+                tp = calculate_take_profit(
+                    entry_price, self.config.take_profit_percent, "long"
+                )
+
+                # ── فیلتر حداقل R:R ───────────────────────────────
+                if min_rr > 0:
+                    risk_dist   = abs(entry_price - sl)
+                    reward_dist = abs(tp - entry_price)
+                    actual_rr   = (
+                        reward_dist / risk_dist if risk_dist > 0 else 0.0
+                    )
+                    if actual_rr < min_rr:
+                        logger.info(
+                            "⛔ Skipping %s — R:R %.2f < min %.2f",
+                            raw_symbol, actual_rr, min_rr,
+                        )
+                        continue
+
+                # ── Confirmation یا ورود مستقیم ───────────────────
+                if getattr(self.config, "confirmation_enabled", False):
+                    conf_pct    = float(getattr(self.config, "confirmation_pct",   2.0))
+                    inval_pct   = float(getattr(self.config, "invalidation_pct",   2.5))
+                    max_minutes = int(  getattr(self.config, "confirmation_max_minutes", 45))
+
+                    order = {
+                        "symbol":           resolved_symbol,
+                        "entry_price":      entry_price,
+                        "confirmation_pct": conf_pct,
+                        "invalidation_pct": inval_pct,
+                        "stop_loss_price":  sl,
+                        "take_profit_price": tp,
+                        # v3.3: کل last_row برای یادگیری
+                        "indicators":       last_row,
+                        "market_data":      {
+                            "btc_change_24h": last_row.get("btc_change_24h", 0)
+                        },
+                        "expires_at": datetime.now() + timedelta(minutes=max_minutes),
+                    }
+                    order_id = str(uuid.uuid4())
+                    with self.lock:
+                        self.pending_orders[order_id] = order
+
+                    risk_dist   = abs(entry_price - sl)
+                    reward_dist = abs(tp - entry_price)
+                    logger.info(
+                        "⏳ PENDING: LONG %s @ %.6f "
+                        "(conf=%.2f%% SL=%.2f%% TP=%.2f%% RR=%.2f)",
+                        raw_symbol, entry_price, conf_pct,
+                        self.config.stop_loss_percent,
+                        self.config.take_profit_percent,
+                        reward_dist / risk_dist if risk_dist > 0 else 0,
+                    )
+                else:
+                    # ورود مستقیم
+                    self._open_position(resolved_symbol, "long", last_row)
+                    self._entries_this_cycle += 1
+
+            except Exception as e:
+                logger.error("Error scanning %s: %s", raw_symbol, e)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Open Position
+    # ──────────────────────────────────────────────────────────────────
+
+    def _open_position(
+        self,
+        symbol: str,
+        side: str,
+        signal_data: Dict[str, Any],
+    ) -> None:
+        if side != "long":
+            return  # Spot-only
+
+        # v3.3: قیمت واقعی از ask
+        try:
+            ticker = self.exchange.get_ticker(symbol)
+            entry_price = float(
+                ticker.get("ask")
+                or ticker.get("last")
+                or ticker.get("close")
+                or 0
+            )
+            if not is_valid_number(entry_price) or entry_price <= 0:
+                logger.warning(
+                    "Invalid price for %s — skipping open.", symbol
+                )
+                return
+        except Exception as e:
+            logger.error("Failed to get ticker for %s: %s", symbol, e)
+            return
+
+        try:
+            balance = float(
+                self.exchange.get_balance(self.config.quote_currency)
+            )
+        except Exception:
+            balance = self.current_balance
+
+        sl  = calculate_stop_loss(entry_price,  self.config.stop_loss_percent,  side)
+        tp  = calculate_take_profit(entry_price, self.config.take_profit_percent, side)
+        qty = calculate_position_size(
+            symbol            = symbol,
+            entry_price       = entry_price,
+            balance           = balance,
+            risk_percent      = self.config.risk_per_trade,
+            stop_loss_percent = self.config.stop_loss_percent,
+            mode              = getattr(self.config, "position_size_mode", "risk_percent"),
+            fixed_amount      = getattr(self.config, "fixed_position_quote", 100.0),
+        )
+        if qty <= 0:
+            logger.warning("Calculated qty <= 0 for %s — skipping.", symbol)
+            return
+
+        try:
+            order = self.exchange.place_order(
+                symbol=symbol, side="buy",
+                order_type="market", quantity=qty,
+            )
+        except Exception as e:
+            logger.error("Order placement failed for %s: %s", symbol, e)
+            return
+
+        executed_price = float(order.get("executed_price") or entry_price)
+        executed_qty   = float(order.get("executed_qty")   or qty)
+        trade_id       = str(uuid.uuid4())
+
+        with self.lock:
+            self.positions[symbol] = {
+                "trade_id":            trade_id,
+                "side":                side,
+                "entry_price":         executed_price,
+                "quantity":            executed_qty,
+                "stop_loss":           float(sl),
+                "take_profit":         float(tp),
+                "highest_price":       executed_price,
+                "break_even_active":   False,
+                "entry_time":          datetime.now().isoformat(),
+                "trailing_distance_pct": float(
+                    getattr(self.config, "trailing_distance_pct", 1.5)
+                ),
+            }
+
+        log_trade(
+            {
+                "symbol":   symbol,
+                "side":     side,
+                "price":    executed_price,
+                "action":   "open",
+                "trade_id": trade_id,
+            },
+            self.trade_log_file,
+        )
+        logger.info(
+            "📈 Opened LONG %s @ %.6f | Qty=%.4f SL=%.6f TP=%.6f",
+            symbol, executed_price, executed_qty, sl, tp,
+        )
+
+        # v3.3: کل signal_data به learner — نه فقط 3 کلید
+        if self.learning_enabled and self.learner and signal_data:
+            try:
+                self.learner.record_entry(
+                    trade_id      = trade_id,
+                    symbol        = symbol,
+                    side          = side,
+                    entry_price   = executed_price,
+                    stop_loss     = float(sl),
+                    take_profit   = float(tp),
+                    position_size = executed_qty,
+                    indicators    = signal_data,   # ← کل last_row
+                    market_data   = {
+                        "btc_change_24h": signal_data.get("btc_change_24h", 0),
+                        "FundingRate":    signal_data.get("FundingRate", 0),
+                    },
+                )
+            except Exception as e:
+                logger.error("record_entry failed: %s", e)
+
+    # ──────────────────────────────────────────────────────────────────
+    # Performance Update
+    # ──────────────────────────────────────────────────────────────────
+
+    def _update_performance(self) -> None:
+        if not self.exchange:
+            return
+        try:
+            self.current_balance = float(
+                self.exchange.get_balance(self.config.quote_currency)
+            )
+        except Exception:
+            pass
