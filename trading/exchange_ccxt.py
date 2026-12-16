@@ -487,8 +487,10 @@ class CCXTClient(ExchangeBase):
                 except Exception:
                     price = float(px)
 
-        raw = self._call(
-            self.exchange.create_order,
+        # Order creation is not idempotent: a timeout can happen after the
+        # exchange accepted the order. Never retry this side effect blindly;
+        # the caller must reconcile by clientOrderId before any resubmission.
+        raw = self.exchange.create_order(
             formatted,
             type_l,
             side_l,
