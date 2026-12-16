@@ -87,7 +87,7 @@ def test_paper_trade_outcome_overrides_simulated_signal_result(tmp_path):
         "pnl_amount": 1.25,
         "exit_reason": "Take Profit",
         "exit_time": (start + timedelta(minutes=30)).isoformat(),
-        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "ATR": 1.8},
+        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "MACD": 0.18},
     }])
     assert result["linked"] == 1
     assert result["labeled"] == 1
@@ -190,7 +190,7 @@ def test_end_to_end_paper_pipeline_preserves_rejection_and_realized_paper_result
         "pnl_pct_net": -0.85,
         "exit_reason": "Stop Loss",
         "exit_time": (start + timedelta(minutes=18)).isoformat(),
-        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "ATR": 1.8},
+        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "MACD": 0.18},
     }
     synced = service.sync_paper_trades([trade])
     assert synced == {"linked": 1, "labeled": 1}
@@ -291,7 +291,7 @@ def test_real_fill_replaces_linked_signal_label_in_training_without_double_count
         "net_return_pct": -0.4,
         "pnl_is_net": True,
         "exchange_verified": True,
-        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "ATR": 1.8},
+        "entry_indicators": {"RSI": 42.0, "ADX": 28.0, "MACD": 0.18},
     }
     assert service.sync_real_trades([real_fill])["imported"] == 1
     rows = service._training_rows()
@@ -311,7 +311,7 @@ def test_mixed_training_balances_sources_and_reports_real_holdout_separately(tmp
             side="long",
             entry_price=100.0,
             net_return_pct=1.0 if is_win else -1.0,
-            features={"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0, "ATR": 1.2 if is_win else 2.4},
+            features={"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0, "MACD": 0.18 if is_win else -0.18},
             observed_at=start + timedelta(hours=index),
         )
 
@@ -331,7 +331,7 @@ def test_mixed_training_balances_sources_and_reports_real_holdout_separately(tmp
             "net_return_pct": 1.7 if is_win else -2.3,
             "pnl_is_net": True,
             "exchange_verified": True,
-            "entry_indicators": {"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0, "ATR": 1.2 if is_win else 2.4},
+            "entry_indicators": {"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0, "MACD": 0.18 if is_win else -0.18},
         })
     assert service.sync_real_trades(real_trades)["imported"] == 20
 
