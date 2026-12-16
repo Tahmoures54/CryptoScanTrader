@@ -50,3 +50,24 @@ The opportunity model reads only its own SQLite opportunity ledger. It never rea
 - A missed signal's reason is only as precise as the paper engine's recorded decision. Pending confirmation and other deferred states may remain unresolved until linked or expired.
 - Backtest samples must be imported with point-in-time features. Never pass future-derived features into the sample.
 - The model is intentionally not connected to live order execution.
+
+
+## Verified real exchange fills
+
+Closed real trades may be imported through `OpportunityLearning.sync_real_trades()`.
+The importer accepts only records that explicitly identify the exchange and unique
+exchange trade ID, are marked `exchange_verified=True`, are closed, and provide
+`pnl_is_net=True` with a finite `net_return_pct`, entry/exit prices and timestamps.
+Open orders, partial/unconfirmed fills, gross PnL, and unverified/manual records are
+rejected. Duplicate exchange fills are ignored using the exchange + trade ID key.
+
+Real fills are stored in a separate ledger from scanner and Paper opportunities.
+If a real fill is explicitly linked to an existing opportunity, its verified
+exchange outcome replaces that opportunity's hypothetical label for training;
+the two are never counted as separate samples. The model combines eligible
+sources with inverse-square-root source balancing and reports holdout metrics by
+source, so a large Paper or backtest history cannot dominate the model unchecked.
+
+This is an ingestion capability only. The current trading bot's live execution
+remains disabled; no live orders are enabled by importing real trade records.
+The caller must obtain and verify fills from the exchange before invoking the API.
