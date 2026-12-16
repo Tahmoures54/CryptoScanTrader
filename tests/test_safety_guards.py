@@ -395,3 +395,64 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     assert bot.recovery_required is True
     bot.exchange.place_order.assert_not_called()
     assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
+
+
+def test_bot_start_requires_current_entitlement(monkeypatch):
+    from trading.bot_config import BotConfig
+    from trading.trader import TradingBot
+
+    bot = TradingBot.get_instance(config=BotConfig(exchange="simulator"))
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+
+    with pytest.raises(PermissionError, match="Bot access is not active"):
+        bot.start()
+
+    assert bot.running is False
+
+
+def test_entry_order_is_blocked_before_exchange_submission_without_entitlement(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+
+    with pytest.raises(PermissionError, match="Bot access is not active"):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.01, "entry")
+
+    bot.exchange.place_order.assert_not_called()
+    assert bot.pending_orders == {}
+
+
+def test_entitlement_lookup_failure_fails_closed_for_entry(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+
+    def unavailable():
+        raise OSError("status store unavailable")
+
+    monkeypatch.setattr("core.user_status.has_bot_access", unavailable)
+
+    with pytest.raises(RuntimeError, match="Unable to verify bot access"):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.01, "confirmed-entry")
+
+    bot.exchange.place_order.assert_not_called()
+    assert bot.pending_orders == {}
+
+
+def test_close_order_remains_available_after_entitlement_expiry(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-1",
+        "status": "closed",
+        "executed_qty": 0.01,
+        "executed_price": 100.0,
+    }
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+
+    result, intent_key = bot._submit_order_with_intent(
+        "BTC/USDT", "sell", 0.01, "close"
+    )
+
+    assert result["order_id"] == "exit-1"
+    assert intent_key in bot.pending_orders
+    bot.exchange.place_order.assert_called_once()
