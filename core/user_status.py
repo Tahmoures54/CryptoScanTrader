@@ -315,7 +315,12 @@ def save_user_status(
 ) -> None:
     did = device_id or get_device_id()
     with _STATUS_LOCK:
+        # Never let a stale in-memory copy overwrite an existing damaged file.
+        existing = _read_raw(did)
+        if existing and existing.get("device_id") != did:
+            raise StatusIntegrityError("Existing user status belongs to another device.")
         st = _normalize(status, did)
+        st["last_system_time"] = time.time()
         _write_raw(st, did)
 
 def _save_raw(st: Dict[str, Any], did: str) -> None:
