@@ -1,7 +1,3 @@
-<<<<<<< HEAD
-markdown
-# 🦅 CryptoScanner V6.0 | Turquoise Edition
-=======
 # 🦅 CryptoScanner V6.0 — Turquoise Edition
 >>>>>>> 8a14bb7cae4528a4aa6ab471cc6138217aa06452
 
