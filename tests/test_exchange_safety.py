@@ -10,6 +10,7 @@ def _client(exchange):
     client = object.__new__(CCXTClient)
     client.exchange_id = "example"
     client.exchange = exchange
+    client.futures = False
     client._sandbox_enabled = False
     return client
 
