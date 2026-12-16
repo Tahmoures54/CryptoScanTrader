@@ -1,4 +1,4 @@
-"""Regression tests for the local USDT subscription verifier."""
+"""Regression tests for the documented TronScan USDT payment verifier."""
 
 from datetime import datetime, timezone
 
@@ -8,70 +8,155 @@ from core import user_status
 from core.config import PLAN_PRICE_MAP, USDT_TOKEN_ID, WALLET_ADDRESS
 
 
+def _response(tx_hash, months=1, **overrides):
+    amount_units = int(PLAN_PRICE_MAP[months] * 1_000_000)
+    response = {
+        "hash": tx_hash,
+        "ownerAddress": "TTestSenderAddress",
+        "confirmed": True,
+        "revert": False,
+        "contractRet": "SUCCESS",
+        "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
+        "trc20TransferInfo": [{
+            "from_address": "TTestSenderAddress",
+            "to_address": WALLET_ADDRESS,
+            "contract_address": USDT_TOKEN_ID,
+            "amount_str": str(amount_units),
+            "decimals": 6,
+            "symbol": "USDT",
+            "type": "Transfer",
+            "status": 0,
+        }],
+        # These decoded call fields must never be treated as proof of payment.
+        "trigger_info": {
+            "contract_address": USDT_TOKEN_ID,
+            "parameter": {"_to": WALLET_ADDRESS, "_value": str(amount_units)},
+        },
+    }
+    response.update(overrides)
+    return response
+
+
 @pytest.mark.parametrize("months", [1, 3, 12])
-def test_payment_verifier_accepts_configured_plan_amount(monkeypatch, months):
+def test_payment_verifier_accepts_documented_successful_transfer(monkeypatch, months):
     device_id = "premium-test-device"
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     state = {
-        "device_id": device_id,
-        "plan": "free",
-        "trial_active": False,
-        "trial_start": None,
-        "bot_trial_active": False,
-        "bot_trial_start": None,
-        "refresh_count": 0,
-        "last_refresh_date": today,
-        "used_tx_hashes": [],
-        "last_system_time": 0,
+        "device_id": device_id, "plan": "free", "trial_active": False,
+        "trial_start": None, "bot_trial_active": False, "bot_trial_start": None,
+        "refresh_count": 0, "last_refresh_date": today,
+        "used_tx_hashes": [], "last_system_time": 0,
     }
     saved = []
     monkeypatch.setattr(user_status, "_read_raw", lambda _did: dict(state))
     monkeypatch.setattr(user_status, "_write_raw", lambda status, _did: saved.append(dict(status)))
-
     tx_hash = "a" * 64
-    expected_units = int(PLAN_PRICE_MAP[months] * 1_000_000)
-    response = {
-        "contractRet": "SUCCESS",
-        "confirmed": True,
-        "confirmations": 1,
-        "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
-        "owner_address": "TTestSenderAddress",
-        "trigger_info": {
-            "contract_address": USDT_TOKEN_ID,
-            "parameter": {
-                "_to": WALLET_ADDRESS,
-                "_value": str(expected_units),
-            },
-        },
-    }
     calls = []
 
     def fetch_func(url, params, headers):
         calls.append((url, params, headers))
-        return response
+        return _response(tx_hash, months)
 
     ok, error = user_status.verify_usdt_transaction(
-        tx_hash=tx_hash,
-        months=months,
-        fetch_func=fetch_func,
-        device_id=device_id,
+        tx_hash=tx_hash, months=months, fetch_func=fetch_func, device_id=device_id,
     )
 
     assert ok, error
     assert len(calls) == 1
-    assert "transaction-info" in calls[0][0]
-    assert saved
+    assert calls[0][0].endswith("/api/transaction-info")
+    assert calls[0][1] == {"hash": tx_hash}
     assert saved[-1]["plan"] == f"{months}months"
     assert tx_hash in saved[-1]["used_tx_hashes"]
 
 
-def test_payment_verifier_requires_network_fetcher():
-    ok, error = user_status.verify_usdt_transaction(
-        tx_hash="b" * 64,
-        months=1,
-        fetch_func=None,
+@pytest.mark.parametrize("overrides, event_change", [
+    ({"confirmed": False}, None),
+    ({"confirmed": None}, None),
+    ({"revert": True}, None),
+    ({"revert": None}, None),
+    ({"contractRet": "REVERT"}, None),
+    ({"owner_address": "TLegacyFieldOnly"}, None),
+    ({"hash": "b" * 64}, None),
+    ({}, {"status": 1}),
+    ({}, {"status": None}),
+    ({}, {"contract_address": "TWrongToken"}),
+    ({}, {"symbol": "OTHER"}),
+    ({}, {"to_address": "TWrongRecipient"}),
+    ({}, {"decimals": 18}),
+    ({}, {"amount_str": "not-a-number"}),
+])
+def test_payment_verifier_rejects_unverified_or_mismatched_event(
+    monkeypatch, overrides, event_change
+):
+    tx_hash = "c" * 64
+    response = _response(tx_hash, **overrides)
+    if event_change:
+        response["trc20TransferInfo"][0].update(event_change)
+
+    monkeypatch.setattr(user_status, "_read_raw", lambda _did: {
+        "device_id": "premium-test-device", "used_tx_hashes": [],
+    })
+    writes = []
+    monkeypatch.setattr(user_status, "_write_raw", lambda status, _did: writes.append(status))
+
+    ok, _error = user_status.verify_usdt_transaction(
+        tx_hash=tx_hash, months=1, fetch_func=lambda *_args: response,
         device_id="premium-test-device",
     )
 
+    assert not ok
+    assert not writes
+
+
+def test_trigger_info_without_actual_transfer_event_is_rejected(monkeypatch):
+    tx_hash = "d" * 64
+    response = _response(tx_hash)
+    response["trc20TransferInfo"] = []
+    monkeypatch.setattr(user_status, "_read_raw", lambda _did: {
+        "device_id": "premium-test-device", "used_tx_hashes": [],
+    })
+    writes = []
+    monkeypatch.setattr(user_status, "_write_raw", lambda status, _did: writes.append(status))
+
+    ok, _error = user_status.verify_usdt_transaction(
+        tx_hash=tx_hash, months=1, fetch_func=lambda *_args: response,
+        device_id="premium-test-device",
+    )
+
+    assert not ok
+    assert not writes
+
+
+def test_payment_verifier_rejects_future_timestamp(monkeypatch):
+    tx_hash = "e" * 64
+    response = _response(tx_hash)
+    response["timestamp"] = int((datetime.now(timezone.utc).timestamp() + 3600) * 1000)
+    monkeypatch.setattr(user_status, "_read_raw", lambda _did: {
+        "device_id": "premium-test-device", "used_tx_hashes": [],
+    })
+    writes = []
+    monkeypatch.setattr(user_status, "_write_raw", lambda status, _did: writes.append(status))
+
+    ok, _error = user_status.verify_usdt_transaction(
+        tx_hash=tx_hash, months=1, fetch_func=lambda *_args: response,
+        device_id="premium-test-device",
+    )
+
+    assert not ok
+    assert not writes
+
+
+def test_payment_verifier_requires_valid_hash_and_network_fetcher():
+    ok, error = user_status.verify_usdt_transaction(
+        tx_hash="not-a-transaction-hash", months=1,
+        fetch_func=lambda *_args: {}, device_id="premium-test-device",
+    )
+    assert not ok
+    assert "64 hexadecimal" in error
+
+    ok, error = user_status.verify_usdt_transaction(
+        tx_hash="b" * 64, months=1, fetch_func=None,
+        device_id="premium-test-device",
+    )
     assert not ok
     assert error == "No network function provided."
