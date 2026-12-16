@@ -298,3 +298,69 @@ def test_real_fill_replaces_linked_signal_label_in_training_without_double_count
     assert len(rows) == 1
     assert rows[0]["source"] == "real"
     assert rows[0]["outcome"] == "loss"
+
+
+def test_mixed_training_balances_sources_and_reports_real_holdout_separately(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    start = datetime(2026, 1, 1)
+    for index in range(50):
+        is_win = index % 2 == 0
+        service.record_backtest_sample(
+            sample_id=f"mixed-bt-{index}",
+            symbol="BTCUSDT",
+            side="long",
+            entry_price=100.0,
+            net_return_pct=1.0 if is_win else -1.0,
+            features={"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0},
+            observed_at=start + timedelta(hours=index),
+        )
+
+    real_trades = []
+    for index in range(20):
+        is_win = index % 2 == 0
+        real_trades.append({
+            "exchange": "binance",
+            "exchange_trade_id": f"mixed-real-{index}",
+            "symbol": "BTCUSDT",
+            "side": "long",
+            "entry_time": (start + timedelta(days=3, hours=index)).isoformat(),
+            "exit_time": (start + timedelta(days=3, hours=index + 1)).isoformat(),
+            "entry_price": 100.0,
+            "exit_price": 102.0 if is_win else 98.0,
+            "status": "closed",
+            "net_return_pct": 1.7 if is_win else -2.3,
+            "pnl_is_net": True,
+            "exchange_verified": True,
+            "entry_indicators": {"RSI": 35.0 if is_win else 75.0, "ADX": 30.0 if is_win else 12.0},
+        })
+    assert service.sync_real_trades(real_trades)["imported"] == 20
+
+    result = service.train()
+    assert result["trained"] is True
+    assert result["samples"] == 70
+    assert set(result["training_source_counts"]) == {"backtest", "real"}
+    assert "real" in result["source_metrics"]
+    assert result["source_metrics"]["real"]["samples"] == 14
+    assert result["source_metrics"]["real"]["accuracy"] >= 0.0
+
+
+def test_real_trade_import_rejects_malformed_timestamps_and_unconfirmed_fills(tmp_path):
+    service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
+    trade = {
+        "exchange": "binance",
+        "exchange_trade_id": "bad-fill",
+        "symbol": "BTCUSDT",
+        "side": "long",
+        "entry_time": "not-a-time",
+        "exit_time": "2026-01-01T11:00:00",
+        "entry_price": 100.0,
+        "exit_price": 101.0,
+        "status": "closed",
+        "net_return_pct": 0.8,
+        "pnl_is_net": True,
+        "exchange_verified": True,
+    }
+    assert service.sync_real_trades([trade])["rejected"] == 1
+    trade["entry_time"] = "2026-01-01T10:00:00"
+    trade["status"] = "partially_filled"
+    assert service.sync_real_trades([trade])["rejected"] == 1
