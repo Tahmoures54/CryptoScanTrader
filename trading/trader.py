@@ -1012,17 +1012,9 @@ class TradingBot:
             self.trade_log_file,
         )
 
-        # A partial close requires operator reconciliation; do not mark the
-        # entire learner trade as completed.
-        if fully_closed and self.learning_enabled and self.learner:
-            trade_id = pos.get("trade_id", "")
-            if trade_id:
-                try:
-                    self.learner.record_exit(
-                        trade_id, exit_price, exit_reason=reason
-                    )
-                except Exception as e:
-                    logger.error("record_exit failed: %s", e)
+        # Live exchange fills are intentionally excluded from learning.
+        # The opportunity model is trained only from paper outcomes, observed
+        # scanner signals, and explicitly imported backtest samples.
 
     # ──────────────────────────────────────────────────────────────────
     # Pending Confirmation Orders
@@ -1194,22 +1186,8 @@ class TradingBot:
             order["symbol"], current_price, qty, sl, tp,
         )
 
-        # v3.3: پاس دادن کل indicators به learner
-        if self.learning_enabled and self.learner:
-            try:
-                self.learner.record_entry(
-                    trade_id      = trade_id,
-                    symbol        = order["symbol"],
-                    side          = "long",
-                    entry_price   = current_price,
-                    stop_loss     = sl,
-                    take_profit   = tp,
-                    position_size = qty,
-                    indicators    = order.get("indicators", {}),  # ← کل last_row
-                    market_data   = order.get("market_data",  {}),
-                )
-            except Exception as e:
-                logger.error("record_entry failed: %s", e)
+        # Live exchange fills are intentionally not written to the learner.
+        # Keep the paper/signal learning dataset isolated from real-money outcomes.
 
     # ──────────────────────────────────────────────────────────────────
     # Signal Scanning
@@ -1534,25 +1512,8 @@ class TradingBot:
             symbol, executed_price, executed_qty, sl, tp,
         )
 
-        # v3.3: کل signal_data به learner — نه فقط 3 کلید
-        if self.learning_enabled and self.learner and signal_data:
-            try:
-                self.learner.record_entry(
-                    trade_id      = trade_id,
-                    symbol        = symbol,
-                    side          = side,
-                    entry_price   = executed_price,
-                    stop_loss     = float(sl),
-                    take_profit   = float(tp),
-                    position_size = executed_qty,
-                    indicators    = signal_data,   # ← کل last_row
-                    market_data   = {
-                        "btc_change_24h": signal_data.get("btc_change_24h", 0),
-                        "FundingRate":    signal_data.get("FundingRate", 0),
-                    },
-                )
-            except Exception as e:
-                logger.error("record_entry failed: %s", e)
+        # Live exchange fills are intentionally not written to the learner.
+        # Keep the paper/signal learning dataset isolated from real-money outcomes.
 
     # ──────────────────────────────────────────────────────────────────
     # Performance Update

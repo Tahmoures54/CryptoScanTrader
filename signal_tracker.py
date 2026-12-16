@@ -68,6 +68,7 @@ class SignalTracker:
         self._migrate_legacy_storage()
         self._lock = threading.Lock()
         self.learner = learner or TradeLearner()
+        self.last_signal_decisions: Dict[str, str] = {}
         # ── capital ────────────────────────────────────────────────────
         self.account_balance = float(account_balance)
         self.initial_balance = float(account_balance)
@@ -1213,33 +1214,45 @@ class SignalTracker:
     # ══════════════════════════════════════════════════════════════════
     #  PUBLIC API: MAIN LOOP & MONITORING
     # ══════════════════════════════════════════════════════════════════
+    def _record_signal_decision(self, row: Dict[str, Any], reason: str) -> None:
+        symbol = str(row.get("Symbol") or row.get("symbol") or "").upper().strip()
+        if symbol:
+            self.last_signal_decisions[symbol] = reason
+
     def on_new_signal(self, row: Dict[str, Any]) -> bool:
-        if not self.auto_trading_enabled or self.trading_halted:
+        symbol = str(row.get("Symbol") or row.get("symbol") or "").upper().strip()
+
+        def reject(reason: str) -> bool:
+            self._record_signal_decision(row, reason)
             return False
+
+        if not self.auto_trading_enabled:
+            return reject("paper_trading_disabled")
+        if self.trading_halted:
+            return reject("paper_trading_halted")
 
         sig = str(row.get("Signal") or "").strip()
         if sig not in _LONG_SIGNALS:
-            return False
+            return reject("spot_mode_long_only")
 
         asset_key = self._get_asset_key(row)
-        symbol = str(row.get("Symbol") or row.get("symbol") or "")
         if not asset_key or not symbol:
-            return False
+            return reject("missing_asset_identity")
 
         if self.require_liquidity_data:
             vol = safe_float(row.get("Volume") or row.get("24h Volume"))
             mcap = safe_float(row.get("Market Cap"))
             if vol is None or vol < self.min_volume_24h:
                 logger.info("Skip %s: volume filter (Vol=$%.0f < min $%.0f)", symbol, vol or 0, self.min_volume_24h)
-                return False
+                return reject("below_minimum_volume")
             if mcap is None or mcap < self.min_market_cap:
                 logger.info("Skip %s: market cap filter (Cap=$%.0f < min $%.0f)", symbol, mcap or 0, self.min_market_cap)
-                return False
+                return reject("below_minimum_market_cap")
 
         risk_level = str(row.get("Risk_Level") or row.get("Risk") or "").title()
         if risk_level in self.blocked_risk_levels:
             logger.info("Skip %s: blocked risk level %s", symbol, risk_level)
-            return False
+            return reject("blocked_risk_level")
 
         quality = safe_float(row.get("Quality")) or 0.0
         if quality <= 0.0 and _compute_quality is not None:
@@ -1249,15 +1262,14 @@ class SignalTracker:
                 quality = 0.0
         if quality < self.min_quality:
             logger.info("Skip %s: quality %.2f < min %.2f", symbol, quality, self.min_quality)
-            return False
+            return reject("below_minimum_signal_quality")
 
         price = safe_float(row.get("Price"))
         if not price or price <= 0:
-            return False
+            return reject("invalid_signal_price")
 
         score = safe_float(row.get("Score")) or 0.0
         dyn_params = self._get_dynamic_params(row)
-
         logger.info("on_new_signal: %s | Signal=%s | Risk=%s | Quality=%.2f", symbol, sig, risk_level, quality)
 
         row_for_pending = dict(row)
@@ -1270,23 +1282,30 @@ class SignalTracker:
                     cur.execute("SELECT 1 FROM trades WHERE asset_key=? AND status='open'", (asset_key,))
                     if cur.fetchone():
                         logger.debug("Skip %s: already in open trades", symbol)
-                        return False
+                        return reject("already_holding_asset")
                     cooldowns = self._active_cooldowns(cur)
                     if asset_key in cooldowns:
                         logger.debug("Skip %s: in cooldown until %s", symbol, cooldowns[asset_key])
-                        return False
+                        return reject("cooldown_active")
 
                     success = self._add_pending(cur, asset_key, symbol, "long", sig, price, score, row_for_pending, dyn_params)
                     if success:
                         conn.commit()
-                    return success
+                        self._record_signal_decision(row, "pending_confirmation")
+                        return True
+                    return reject("already_pending_or_position_size_unavailable")
             except sqlite3.Error as e:
                 logger.error("DB error in on_new_signal: %s", e)
-                return False
+                return reject("paper_database_error")
 
     def process_cycle(self, market_data: List[Dict[str, Any]]) -> Dict[str, int]:
         stats = {"opened": 0, "closed": 0, "cancelled": 0, "expired": 0, "halted": 0}
+        self.last_signal_decisions = {}
         if not self.auto_trading_enabled:
+            for item in market_data:
+                if isinstance(item, dict) and str(item.get("Signal") or "").strip() in _ALL_SIGNALS:
+                    reason = "paper_trading_disabled" if str(item.get("Signal") or "").strip() in _LONG_SIGNALS else "spot_mode_long_only"
+                    self._record_signal_decision(item, reason)
             return stats
 
         price_lookup, signal_lookup = self._build_lookups(market_data)
@@ -1294,6 +1313,9 @@ class SignalTracker:
 
         if self.trading_halted:
             stats["halted"] = 1
+            for item in market_data:
+                if isinstance(item, dict) and str(item.get("Signal") or "").strip() in _LONG_SIGNALS:
+                    self._record_signal_decision(item, "paper_trading_halted")
             with self._lock:
                 try:
                     with self._get_conn() as conn:
@@ -1307,8 +1329,13 @@ class SignalTracker:
 
         # مسیر عادی
         for item in market_data:
-            if isinstance(item, dict) and str(item.get("Signal") or "").strip() in _LONG_SIGNALS:
+            if not isinstance(item, dict):
+                continue
+            current_signal = str(item.get("Signal") or "").strip()
+            if current_signal in _LONG_SIGNALS:
                 self.on_new_signal(item)
+            elif current_signal in _EXIT_SIGNALS:
+                self._record_signal_decision(item, "spot_mode_long_only")
 
         buy_count = sum(1 for s in signal_lookup.values() if s in _LONG_SIGNALS)
         sell_count = sum(1 for s in signal_lookup.values() if s in _EXIT_SIGNALS)
