@@ -121,13 +121,11 @@ class CCXTClient(ExchangeBase):
             logger.exception("Failed to instantiate ccxt exchange %s: %s", self.exchange_id, e)
             raise
 
-        # Sandbox/testnet
-        try:
-            if testnet and hasattr(self.exchange, "set_sandbox_mode"):
-                self.exchange.set_sandbox_mode(True)
-                logger.info("Sandbox mode enabled for %s", self.exchange_id)
-        except Exception:
-            logger.debug("Sandbox mode not supported for %s", self.exchange_id)
+        # Sandbox/testnet must be positively enabled. Silently continuing after
+        # a failed sandbox switch can send a test run to production endpoints.
+        self._sandbox_enabled = False
+        if testnet:
+            self._enable_sandbox_mode()
 
         # Load markets
         self._ensure_markets_loaded()
@@ -138,6 +136,24 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+    def _enable_sandbox_mode(self) -> None:
+        """Enable exchange sandbox mode or fail closed; never silently fall back."""
+        setter = getattr(self.exchange, "set_sandbox_mode", None)
+        if not callable(setter):
+            raise RuntimeError(
+                f"Testnet was requested but {self.exchange_id} does not expose "
+                "CCXT set_sandbox_mode; refusing to connect."
+            )
+        try:
+            setter(True)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not enable testnet mode for {self.exchange_id}; "
+                "refusing to connect."
+            ) from exc
+        self._sandbox_enabled = True
+        logger.info("Sandbox mode enabled for %s", self.exchange_id)
+
     def _ensure_markets_loaded(self, retries: int = 3, backoff: float = 2.0) -> None:
         """Load market data with retry logic."""
         for attempt in range(1, retries + 1):
