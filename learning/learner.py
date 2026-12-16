@@ -63,8 +63,11 @@ class LearnerConfig:
 class TradeLearner:
     _BASE_DIR  = Path(__file__).resolve().parent.parent
     DATA_DIR   = _BASE_DIR / "data" / "learner_data"
-    DB_PATH    = DATA_DIR / "trades.db"
-    RULES_PATH = DATA_DIR / "rules.json"
+    # Use a fresh paper-only store. The legacy trades.db may contain a mixture
+    # of historical paper and live fills, so it is preserved but never loaded.
+    DB_PATH    = DATA_DIR / "paper_trades.db"
+    RULES_PATH = DATA_DIR / "paper_rules.json"
+    WIN_PATTERNS_PATH = DATA_DIR / "paper_win_patterns.json"
 
     def __init__(self):
         self._lock = threading.RLock()
@@ -216,7 +219,7 @@ class TradeLearner:
 
     @property
     def _win_patterns_path(self) -> Path:
-        return self.DATA_DIR / "win_patterns.json"
+        return self.WIN_PATTERNS_PATH
 
     def _load_win_patterns(self) -> List[Dict]:
         if not self._win_patterns_path.exists():
