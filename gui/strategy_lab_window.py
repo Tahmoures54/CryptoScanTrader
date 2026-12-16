@@ -105,7 +105,7 @@ class StrategyLabWindow(tk.Toplevel):
         self._last_result=report;self.tree.delete(*self.tree.get_children());lines=[]
         for item in report["results"]:
             pf=item["profit_factor"]
-            self.tree.insert("","end",values=(item["strategy"],f'{item["net_return_pct"]:.2f}',item["total_trades"],f'{item["win_rate_pct"]:.1f}',"∞" if pf==float("inf") else f"{pf:.2f}",f'{item["max_drawdown_pct"]:.2f}',f'{item["sharpe_ratio"]:.2f}',f'{item["fees_paid"]:.2f}'))
+            self.tree.insert("","end",values=(item["strategy"],f'{item["net_return_pct"]:.2f}',item["total_trades"],f'{item["win_rate_pct"]:.1f}',"∞" if pf is None else f"{pf:.2f}",f'{item["max_drawdown_pct"]:.2f}',f'{item["sharpe_ratio"]:.2f}',f'{item["fees_paid"]:.2f}'))
             lines.append(f'[{item["strategy"]}]')
             for regime,stats in item["by_regime"].items():lines.append(f'  {regime}: trades={stats["trades"]}, PnL={stats["net_pnl"]:.2f}, win={stats["win_rate_pct"]:.1f}%, PF={stats["profit_factor"]}')
         self.regimes.configure(state="normal");self.regimes.delete("1.0","end");self.regimes.insert("end","\n".join(lines));self.regimes.configure(state="disabled")
