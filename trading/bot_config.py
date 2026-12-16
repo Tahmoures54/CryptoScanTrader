@@ -18,6 +18,8 @@ from __future__ import annotations
 import os
 import json
 import logging
+import math
+import re
 import threading
 import uuid
 import time
@@ -379,31 +381,127 @@ def save_config(config: BotConfig, file_path: str = DEFAULT_CONFIG_FILE) -> bool
 # ══════════════════════════════════════════════════════════════
 
 def validate_config(config: BotConfig) -> List[str]:
+    """Return all configuration errors before any exchange client is created.
+
+    This application currently supports paper trading and Binance Spot Testnet
+    only. Production exchange execution remains intentionally disabled.
+    """
     errors: List[str] = []
-    c = config or BotConfig()
+    c = config if config is not None else BotConfig()
 
-    exchange = (c.exchange or "").strip().lower()
+    def value(name: str, default: Any = None) -> Any:
+        return getattr(c, name, default)
 
-    if exchange == "simulator":
-        pass
-    elif not exchange:
+    def finite_number(name: str, minimum: float, maximum: Optional[float] = None) -> None:
+        raw = value(name)
+        if isinstance(raw, bool):
+            errors.append(f"{name} must be a finite number.")
+            return
+        try:
+            number = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            errors.append(f"{name} must be a finite number.")
+            return
+        if not math.isfinite(number):
+            errors.append(f"{name} must be a finite number.")
+        elif number < minimum or (maximum is not None and number > maximum):
+            if maximum is None:
+                errors.append(f"{name} must be >= {minimum}.")
+            else:
+                errors.append(f"{name} must be between {minimum} and {maximum}.")
+
+    raw_exchange = value("exchange", "simulator")
+    if not isinstance(raw_exchange, str) or not raw_exchange.strip():
+        exchange = ""
         errors.append("Exchange name is required.")
     else:
-        has_keys = bool(c.api_key and c.api_secret)
-        if not has_keys:
-            logger.warning(
-                "No API keys for exchange '%s'. Bot will run in simulator mode.", exchange
-            )
+        exchange = raw_exchange.strip().lower()
 
-    if not (0 < c.risk_per_trade <= 100):
-        errors.append("risk_per_trade must be between 0 and 100.")
-    if c.max_open_positions < 1:
-        errors.append("max_open_positions must be >= 1.")
-    if c.stop_loss_percent <= 0:
-        errors.append("stop_loss_percent must be > 0.")
-    if c.take_profit_percent <= 0:
-        errors.append("take_profit_percent must be > 0.")
-    if c.max_drawdown_percent <= 0:
-        errors.append("max_drawdown_percent must be > 0.")
+    testnet = value("testnet", False)
+    futures = value("futures", False)
+    if not isinstance(testnet, bool):
+        errors.append("testnet must be a boolean.")
+    if not isinstance(futures, bool):
+        errors.append("futures must be a boolean.")
+    elif futures:
+        errors.append("Futures trading is disabled; Spot only.")
+
+    api_key = value("api_key", "")
+    api_secret = value("api_secret", "")
+    if not isinstance(api_key, str) or not isinstance(api_secret, str):
+        errors.append("Exchange API credentials must be strings.")
+    else:
+        api_key = api_key.strip()
+        api_secret = api_secret.strip()
+
+    if exchange == "simulator":
+        if testnet is True:
+            errors.append("Simulator mode cannot be combined with testnet.")
+    elif exchange == "binance":
+        if testnet is not True:
+            errors.append(
+                "Live trading is disabled: durable position recovery, "
+                "exchange-side stop protection, and exchange reconciliation "
+                "are not yet implemented. Use the simulator or Binance Spot Testnet."
+            )
+        if not api_key or not api_secret:
+            errors.append(
+                "Both Binance API key and API secret are required for Spot Testnet; "
+                "simulator fallback is not permitted."
+            )
+    elif exchange:
+        errors.append(
+            f"Unsupported exchange '{exchange}'. Use simulator or Binance Spot Testnet."
+        )
+
+    quote = value("quote_currency", "USDT")
+    if not isinstance(quote, str) or not re.fullmatch(r"[A-Za-z0-9]{2,12}", quote.strip()):
+        errors.append("quote_currency must be a valid 2-12 character currency code.")
+
+    pairs = value("trading_pairs", ["BTCUSDT", "ETHUSDT"])
+    if not isinstance(pairs, (list, tuple)) or not pairs:
+        errors.append("trading_pairs must contain at least one market symbol.")
+    else:
+        seen = set()
+        for pair in pairs:
+            if not isinstance(pair, str) or not re.fullmatch(
+                r"[A-Za-z0-9]{2,20}/?[A-Za-z0-9]{2,20}", pair.strip()
+            ):
+                errors.append("Every trading pair must be a valid symbol such as BTCUSDT or BTC/USDT.")
+                break
+            normalized = pair.strip().upper().replace("/", "")
+            if normalized in seen:
+                errors.append("trading_pairs must not contain duplicate markets.")
+                break
+            seen.add(normalized)
+
+    # Explicit ceilings prevent unsafe values from bypassing the GUI.
+    finite_number("risk_per_trade", 0.01, 5.0)
+    finite_number("stop_loss_percent", 0.01, 50.0)
+    finite_number("take_profit_percent", 0.01, 500.0)
+    finite_number("max_drawdown_percent", 0.01, 100.0)
+    finite_number("fixed_position_quote", 0.01, 1_000_000.0)
+    finite_number("min_signal_strength", 0.0, 1.0)
+
+    integer_limits = {
+        "max_open_positions": (1, 20),
+        "kline_limit": (50, 1000),
+        "check_interval_seconds": (5, 3600),
+        "entry_cooldown_seconds": (0, 86400),
+    }
+    for name, (minimum, maximum) in integer_limits.items():
+        raw = value(name)
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            errors.append(f"{name} must be an integer.")
+        elif not minimum <= raw <= maximum:
+            errors.append(f"{name} must be between {minimum} and {maximum}.")
+
+    interval = value("candle_interval", "15m")
+    supported_intervals = {
+        "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h",
+        "6h", "8h", "12h", "1d", "3d", "1w", "1M",
+    }
+    if not isinstance(interval, str) or interval not in supported_intervals:
+        errors.append("candle_interval is not a supported market interval.")
 
     return errors
