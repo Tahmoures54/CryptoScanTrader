@@ -319,6 +319,48 @@ class TradingBot:
         self._persist_state()
         return result, intent_key
 
+    def _cancel_unfilled_entry_remainder(
+        self, symbol: str, order: Dict[str, Any], intent_key: str
+    ) -> Dict[str, Any]:
+        """Cancel an open entry remainder and reconcile its final executed quantity."""
+        status = str(order.get("status") or "").strip().lower().replace(" ", "_")
+        if status not in {"open", "new", "partially_filled", "partial"}:
+            return order
+
+        order_id = order.get("order_id")
+        if not order_id:
+            self.recovery_required = True
+            self.pending_orders[intent_key]["status"] = "cancel_unknown"
+            self.pending_orders[intent_key]["error"] = "Open entry has no exchange order ID."
+            self._persist_state()
+            return order
+
+        try:
+            self.exchange.cancel_order(symbol, str(order_id))
+            final_order = self.exchange.get_order_status(symbol, str(order_id))
+            final_status = str(final_order.get("status") or "").strip().lower().replace(" ", "_")
+            if final_status in {"", "not_found", "unknown", "open", "new", "partially_filled", "partial"}:
+                raise RuntimeError(f"Order remainder is not confirmed canceled (status={final_status or 'missing'}).")
+            order = final_order
+            self.pending_orders[intent_key]["status"] = "entry_final_status_confirmed"
+            self.pending_orders[intent_key]["execution"] = {
+                key: order.get(key)
+                for key in ("status", "executed_qty", "executed_quantity", "executed_price")
+                if order.get(key) is not None
+            }
+            self._persist_state()
+        except Exception as exc:
+            self.recovery_required = True
+            self.pending_orders[intent_key]["status"] = "cancel_or_final_status_unknown"
+            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            self._persist_state()
+            logger.critical(
+                "Could not confirm cancellation/final fill for entry %s (%s); "
+                "tracking only the observed fill under recovery lock.",
+                symbol, order_id,
+            )
+        return order
+
     def _install_exchange_protection(self, symbol: str, position: Dict[str, Any]) -> None:
         """Install and durably record exchange-side protection before normal operation."""
         if str(getattr(self.config, "exchange", "")).lower() != "binance":
@@ -1270,6 +1312,9 @@ class TradingBot:
             )
             return
 
+        execution = self._cancel_unfilled_entry_remainder(
+            order["symbol"], execution, intent_key
+        )
         filled_qty = float(
             execution.get("executed_qty") or execution.get("executed_quantity") or 0.0
         )
@@ -1624,6 +1669,7 @@ class TradingBot:
             logger.error("Order placement failed for %s: %s", symbol, e)
             return
 
+        order = self._cancel_unfilled_entry_remainder(symbol, order, intent_key)
         executed_price = float(order.get("executed_price") or 0.0)
         executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
         if executed_price <= 0 or executed_qty <= 0 or executed_qty > qty * 1.000001:
