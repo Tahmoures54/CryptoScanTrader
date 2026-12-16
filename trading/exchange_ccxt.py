@@ -421,6 +421,29 @@ class CCXTClient(ExchangeBase):
                 continue
         return out
 
+    def get_total_balances(self) -> Dict[str, float]:
+        """Return total spot balances, including both free and locked funds."""
+        raw = self._call(self.exchange.fetch_balance)
+        total = raw.get("total")
+        if isinstance(total, dict):
+            source = total
+        else:
+            free = raw.get("free") if isinstance(raw.get("free"), dict) else {}
+            used = raw.get("used") if isinstance(raw.get("used"), dict) else {}
+            source = {
+                asset: float(free.get(asset) or 0.0) + float(used.get(asset) or 0.0)
+                for asset in set(free) | set(used)
+            }
+        result: Dict[str, float] = {}
+        for asset, amount in source.items():
+            if amount is None:
+                continue
+            try:
+                result[str(asset).upper()] = float(amount)
+            except (TypeError, ValueError):
+                continue
+        return result
+
     def get_balance(self, currency: str) -> float:
         c = (currency or "").strip().upper()
         return self.get_balances().get(c, 0.0)
