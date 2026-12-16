@@ -257,3 +257,35 @@ def test_recovery_report_does_not_infer_position_ownership_from_balance(tmp_path
     assert report["positions"][0]["exchange_free_base_balance"] == 0.1
     assert report["positions"][0]["balance_is_attributable_to_bot"] is False
     assert bot.recovery_required is True
+
+
+def test_operator_recovery_review_is_audited_without_unlocking(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.recovery_report = {
+        "complete": True,
+        "pending_orders": [{"match": "exact_exchange_order_match"}],
+        "positions": [{"symbol": "BTC/USDT"}],
+    }
+
+    result = bot.record_recovery_review(
+        "operator-1",
+        "Checked the exchange order and position directly; protection still needs verification.",
+    )
+
+    audit_file = Path(result["audit_file"])
+    records = [json.loads(line) for line in audit_file.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 1
+    assert records[0]["operator"] == "operator-1"
+    assert records[0]["pending_order_count"] == 1
+    assert records[0]["position_count"] == 1
+    assert records[0]["trading_unlocked"] is False
+    assert bot.recovery_required is True
+
+
+def test_operator_recovery_review_requires_identity_and_notes(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_report = {"complete": False, "pending_orders": [], "positions": []}
+
+    with pytest.raises(ValueError, match="identity and review notes"):
+        bot.record_recovery_review("", "Reviewed")
