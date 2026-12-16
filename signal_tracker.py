@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import sqlite3
+import shutil
 import threading
 import uuid
 from datetime import datetime, timedelta
@@ -44,6 +45,7 @@ except Exception:
 
 logger = logging.getLogger(__name__)
 _DATA_DIR = Path(ensure_appdata_dir())
+_LEGACY_DATA_DIR = Path(__file__).resolve().parent / "data"
 _DB_PATH = str(_DATA_DIR / "signal_log.db")
 _CONFIG_PATH = str(_DATA_DIR / "bot_config.json")
 _TS_FMT = "%Y-%m-%d %H:%M:%S"
@@ -63,6 +65,7 @@ class SignalTracker:
         self.db_path = (
             str(Path(APPDATA_DIR) / db_filename) if db_filename else _DB_PATH
         )
+        self._migrate_legacy_storage()
         self._lock = threading.Lock()
         self.learner = learner or TradeLearner()
         # ── capital ────────────────────────────────────────────────────
@@ -120,6 +123,30 @@ class SignalTracker:
         self._validate_config_ranges()
         self._init_db()
         self._load_state()
+
+    def _migrate_legacy_storage(self) -> None:
+        """Move pre-AppData config and SQLite data without overwriting user files."""
+        target_db = Path(self.db_path)
+        target_config = Path(_CONFIG_PATH)
+        legacy_db = _LEGACY_DATA_DIR / "signal_log.db"
+        legacy_config = _LEGACY_DATA_DIR / "bot_config.json"
+        try:
+            target_db.parent.mkdir(parents=True, exist_ok=True)
+            target_config.parent.mkdir(parents=True, exist_ok=True)
+            if not target_config.exists() and legacy_config.is_file():
+                shutil.copy2(legacy_config, target_config)
+                logger.info("Migrated legacy bot config to %s", target_config)
+            if not target_db.exists() and legacy_db.is_file():
+                with sqlite3.connect(str(legacy_db)) as source:
+                    with sqlite3.connect(str(target_db)) as destination:
+                        source.backup(destination)
+                logger.info("Migrated legacy trade database to %s", target_db)
+        except (OSError, sqlite3.Error) as exc:
+            logger.error("Legacy data migration failed: %s", exc)
+            raise RuntimeError(
+                "Could not safely migrate existing trading data. "
+                "The old files were left untouched; trading initialization aborted."
+            ) from exc
 
     def _load_config(self) -> None:
         """Read bot_config.json with safer error handling."""
