@@ -111,7 +111,7 @@ def _load_or_create_key_file(key_path: str) -> bytes:
     os.makedirs(directory, exist_ok=True)
 
     def read_existing() -> bytes:
-        _unset_win_readonly(key_path)
+        # Reading does not require clearing Windows' read-only attribute.
         try:
             with open(key_path, "rb") as key_file:
                 existing_key = key_file.read().strip()
