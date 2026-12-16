@@ -510,7 +510,7 @@ class SignalPerformanceWindow(tk.Toplevel):
         self.run_btn.pack(side="left", padx=(0, T.PAD_MD))
         tk.Button(
             act, text="🧪 Strategy Research Lab",
-            font=T.font(size=T.FONT_SM), bg=T.INFO, fg="white",
+            font=T.font(size=T.FONT_SM), bg=T.PRIMARY, fg="white",
             cursor="hand2", padx=T.PAD_LG, pady=5, bd=0,
             command=self._open_strategy_lab,
         ).pack(side="left", padx=(0, T.PAD_MD))
