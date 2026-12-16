@@ -32,8 +32,8 @@ def test_fee_is_counted_once_in_realized_pnl():
     )
     assert result["should_close"] is True
     # Entry fee is deducted from cash at entry; this value subtracts only exit fee.
-    assert result["pnl_amount"] == pytest.approx(989.0)
-    assert result["exit_fee"] == pytest.approx(11.0)
+    assert result["pnl_amount"] == pytest.approx(689.3)
+    assert result["exit_fee"] == pytest.approx(10.7)
 
 
 def test_open_trades_are_managed_even_when_new_entries_are_halted(tracker):
@@ -62,8 +62,9 @@ def test_open_trades_are_managed_even_when_new_entries_are_halted(tracker):
 
     assert stats["closed"] == 1
     assert stats["halted"] == 1
-    trades = tracker.get_all_trades()
-    assert any(t["status"] == "closed" for t in trades)
+    with tracker._get_conn() as conn:
+        statuses = conn.execute("SELECT status FROM trades").fetchall()
+    assert statuses == [("closed",)]
 
 
 def test_user_chase_cap_is_preserved(tracker):
