@@ -230,3 +230,23 @@ def test_order_fee_is_recovered_from_matching_exchange_trades():
         {"cost": 0.00001, "currency": "BTC"},
     ]
     exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
+
+
+
+def test_order_history_batches_fee_reconciliation_per_symbol():
+    exchange = SimpleNamespace(
+        fetch_my_trades=Mock(return_value=[
+            {"order": "10", "fee": {"cost": 0.1, "currency": "USDT"}},
+            {"order": "11", "fee": {"cost": 0.2, "currency": "USDT"}},
+        ])
+    )
+    client = _client(exchange)
+    orders = [
+        {"order_id": "10", "symbol": "BTC/USDT", "fee": None},
+        {"order_id": "11", "symbol": "BTC/USDT", "fee": None},
+    ]
+
+    enriched = client._enrich_orders_fees_from_trades(orders)
+
+    assert [item["fee"]["cost"] for item in enriched] == [0.1, 0.2]
+    exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
