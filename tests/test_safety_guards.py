@@ -1,13 +1,28 @@
+import json
 import threading
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
 from trading.trader import TradingBot
 
 
-def test_stop_preserves_open_positions_and_pending_orders():
+def _stateful_bot(tmp_path):
     bot = object.__new__(TradingBot)
     bot.lock = threading.RLock()
+    bot.state_file = Path(tmp_path) / "trading_state.json"
+    bot.positions = {}
+    bot.pending_orders = {}
+    bot.current_balance = 250.0
+    bot.total_pnl = 12.5
+    bot.recovery_required = False
+    return bot
+
+
+def test_stop_preserves_open_positions_and_pending_orders(tmp_path):
+    bot = _stateful_bot(tmp_path)
     bot.running = True
     bot._stop_event = threading.Event()
     bot.thread = None
@@ -21,6 +36,116 @@ def test_stop_preserves_open_positions_and_pending_orders():
     assert bot.positions["BTC/USDT"]["quantity"] == 0.01
     assert "order-1" in bot.pending_orders
     assert bot._last_entry_attempt_ts == {}
+    assert bot.state_file.exists()
+
+
+def test_persistent_state_is_recovered_and_requires_reconciliation(tmp_path):
+    first = _stateful_bot(tmp_path)
+    first.positions = {"BTC/USDT": {"quantity": 0.2, "entry_price": 50000.0}}
+    first.pending_orders = {"p1": {"symbol": "ETH/USDT"}}
+    first._persist_state()
+
+    restored = _stateful_bot(tmp_path)
+    restored.positions = {}
+    restored.pending_orders = {}
+    restored._load_persistent_state()
+
+    assert restored.positions["BTC/USDT"]["quantity"] == 0.2
+    assert restored.pending_orders["p1"]["symbol"] == "ETH/USDT"
+    assert restored.recovery_required is True
+    with pytest.raises(RuntimeError, match="manually reconciled"):
+        restored.start()
+
+
+def test_persisted_state_is_written_atomically(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.positions = {"BTC/USDT": {"quantity": 0.1}}
+    bot._persist_state()
+
+    payload = json.loads(bot.state_file.read_text(encoding="utf-8"))
+    assert payload["version"] == 1
+    assert payload["positions"]["BTC/USDT"]["quantity"] == 0.1
+    assert not bot.state_file.with_suffix(".json.tmp").exists()
+
+
+def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 1000.0
+    bot.exchange.place_order.return_value = {
+        "order_id": "entry-1",
+        "status": "closed",
+        "executed_qty": 0.25,
+        "executed_price": 101.75,
+    }
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        risk_per_trade=1.0,
+        stop_loss_percent=2.0,
+        position_size_mode="fixed",
+        fixed_position_quote=100.0,
+        trailing_distance_pct=1.5,
+    )
+    bot.learning_enabled = False
+    bot.learner = None
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.calculate_position_size", return_value=0.25), patch(
+        "trading.trader.log_trade"
+    ):
+        bot._execute_confirmed_order(
+            {
+                "symbol": "BTC/USDT",
+                "stop_loss_price": 98.0,
+                "take_profit_price": 110.0,
+            },
+            current_price=100.0,
+        )
+
+    position = bot.positions["BTC/USDT"]
+    assert position["entry_price"] == 101.75
+    assert position["quantity"] == 0.25
+    assert bot.state_file.exists()
+
+
+def test_partial_entry_fill_blocks_new_trading_until_reconciled(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 1000.0
+    bot.exchange.place_order.return_value = {
+        "order_id": "entry-partial",
+        "status": "open",
+        "executed_qty": 0.1,
+        "executed_price": 101.0,
+    }
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        risk_per_trade=1.0,
+        stop_loss_percent=2.0,
+        position_size_mode="fixed",
+        fixed_position_quote=100.0,
+        trailing_distance_pct=1.5,
+    )
+    bot.learning_enabled = False
+    bot.learner = None
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.calculate_position_size", return_value=0.25), patch(
+        "trading.trader.log_trade"
+    ):
+        bot._execute_confirmed_order(
+            {
+                "symbol": "BTC/USDT",
+                "stop_loss_price": 98.0,
+                "take_profit_price": 110.0,
+            },
+            current_price=100.0,
+        )
+
+    assert bot.positions["BTC/USDT"]["quantity"] == 0.1
+    assert bot.recovery_required is True
+    assert any("partial-fill" in key for key in bot.pending_orders)
+    assert bot.state_file.exists()
 
 
 def test_live_exchange_is_blocked_until_recovery_and_protection_exist(monkeypatch):
