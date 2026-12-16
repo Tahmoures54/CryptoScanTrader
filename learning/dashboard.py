@@ -483,15 +483,16 @@ class LearningDashboard:
                 bg=Theme.BG_TAB, font=_get_font(9, "bold"),
             ).pack(anchor="w", padx=12, pady=4)
 
-        columns = ("symbol", "side", "signal", "execution", "status", "outcome", "net", "ml")
+        columns = ("symbol", "side", "signal", "execution", "reason", "status", "outcome", "net", "ml")
         tree = ttk.Treeview(self.opportunities_content, columns=columns, show="headings", height=12)
         headers = {
             "symbol": "Symbol", "side": "Side", "signal": "Signal",
-            "execution": "Execution", "status": "Status", "outcome": "Outcome",
-            "net": "Net %", "ml": "Shadow ML %",
+            "execution": "Execution", "reason": "Why not executed",
+            "status": "Status", "outcome": "Outcome", "net": "Net %",
+            "ml": "Shadow ML %",
         }
-        widths = {"symbol": 80, "side": 60, "signal": 105, "execution": 85,
-                  "status": 75, "outcome": 75, "net": 75, "ml": 85}
+        widths = {"symbol": 70, "side": 55, "signal": 90, "execution": 75,
+                  "reason": 180, "status": 65, "outcome": 65, "net": 65, "ml": 80}
         for column in columns:
             tree.heading(column, text=headers[column])
             tree.column(column, width=widths[column], anchor="center")
