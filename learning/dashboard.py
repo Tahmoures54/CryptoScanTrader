@@ -469,14 +469,29 @@ class LearningDashboard:
             fg=Theme.FG_MUTED, bg=Theme.BG_TAB, font=_get_font(9),
         ).pack(anchor="w", padx=12, pady=5)
 
-        columns = ("symbol", "side", "signal", "execution", "status", "outcome", "net")
+        model_accuracy = summary.get("holdout_accuracy")
+        baseline = summary.get("majority_baseline_accuracy")
+        if model_accuracy is not None and baseline is not None:
+            validation = (
+                f"Last model holdout: {model_accuracy * 100:.1f}% accuracy | "
+                f"majority baseline: {baseline * 100:.1f}% | "
+                f"{'above' if summary.get('beats_baseline') else 'not above'} baseline. "
+                "Validation is historical, not a profit guarantee."
+            )
+            tk.Label(
+                self.opportunities_content, text=validation, fg=Theme.FG_BLUE,
+                bg=Theme.BG_TAB, font=_get_font(9, "bold"),
+            ).pack(anchor="w", padx=12, pady=4)
+
+        columns = ("symbol", "side", "signal", "execution", "status", "outcome", "net", "ml")
         tree = ttk.Treeview(self.opportunities_content, columns=columns, show="headings", height=12)
         headers = {
             "symbol": "Symbol", "side": "Side", "signal": "Signal",
-            "execution": "Execution", "status": "Status", "outcome": "Outcome", "net": "Net %",
+            "execution": "Execution", "status": "Status", "outcome": "Outcome",
+            "net": "Net %", "ml": "Shadow ML %",
         }
-        widths = {"symbol": 90, "side": 70, "signal": 120, "execution": 100,
-                  "status": 90, "outcome": 90, "net": 90}
+        widths = {"symbol": 80, "side": 60, "signal": 105, "execution": 85,
+                  "status": 75, "outcome": 75, "net": 75, "ml": 85}
         for column in columns:
             tree.heading(column, text=headers[column])
             tree.column(column, width=widths[column], anchor="center")
@@ -487,6 +502,7 @@ class LearningDashboard:
                 item.get("signal", ""), "Paper" if item.get("execution_status") == "paper" else "Unexecuted",
                 item.get("status", ""), item.get("outcome") or "Pending",
                 f"{float(net):+.2f}" if net is not None else "—",
+                f"{float(item['shadow_probability']) * 100:.1f}" if item.get("shadow_probability") is not None else "—",
             ))
         tree.pack(fill="both", expand=True, padx=8, pady=8)
 
