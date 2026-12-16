@@ -56,8 +56,14 @@ class StrategyLabWindow(tk.Toplevel):
         self._rules[side].append({"logic":logic})
         for i in range(3):
             ind=tk.StringVar(value=("RSI" if i==0 else "MACD" if i==1 else "EMA_20"))
-            op=tk.StringVar(value=("<" if i==0 else "above indicator"))
-            val=tk.StringVar(value=("30" if i==0 else "MACD Signal" if i==1 else "EMA_50"));r=i+1
+            if side == "entry":
+                op_value = "<" if i == 0 else "above indicator"
+                right_value = "30" if i == 0 else ("MACD Signal" if i == 1 else "EMA_50")
+            else:
+                op_value = ">" if i == 0 else "below indicator"
+                right_value = "70" if i == 0 else ("MACD Signal" if i == 1 else "EMA_50")
+            op=tk.StringVar(value=op_value)
+            val=tk.StringVar(value=right_value);r=i+1
             ttk.Combobox(box,textvariable=ind,values=INDICATORS,state="readonly",width=14).grid(row=r,column=0,padx=2,pady=2)
             ttk.Combobox(box,textvariable=op,values=OPERATORS,state="readonly",width=17).grid(row=r,column=1,padx=2,pady=2)
             ttk.Entry(box,textvariable=val,width=16).grid(row=r,column=2,padx=2,pady=2)
