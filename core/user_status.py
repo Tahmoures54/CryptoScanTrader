@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.config import (
@@ -437,70 +439,113 @@ def activate_premium_plan(
 # Payment Verification
 # ══════════════════════════════════════════════════════════════
 
-def _parse_tx_amount(trigger_info: Dict[str, Any]) -> Tuple[bool, str, float]:
-    amount_str = trigger_info.get("parameter", {}).get("_value")
-    if not amount_str:
-        return False, "Amount not found in transaction.", 0.0
-    try:
-        amount = int(amount_str) / 1_000_000
-        return True, "", amount
-    except (ValueError, TypeError):
-        return False, f"Invalid amount format: {amount_str!r}", 0.0
-
 def _validate_tx_response(
     resp: Dict[str, Any],
     expected_amount: float,
     tx_hash: str,
 ) -> Tuple[bool, str]:
+    """
+    Validate the documented TronScan /api/transaction-info response.
+
+    IMPORTANT: trigger_info.parameter describes the contract call and is not
+    proof that a TRC20 Transfer event actually executed. Only a successful
+    event entry (status=0) from trc20TransferInfo is accepted.
+    """
+    if not isinstance(resp, dict) or not resp:
+        return False, "TronScan returned no transaction data."
+
+    returned_hash = resp.get("hash")
+    if not isinstance(returned_hash, str) or returned_hash.lower() != tx_hash.lower():
+        return False, "Transaction hash is missing or does not match the requested hash."
+
+    if resp.get("confirmed") is not True:
+        return False, "Transaction is not confirmed on the TRON blockchain."
+
+    if resp.get("revert") is not False:
+        return False, "Transaction execution status is missing or indicates a revert."
+
     if resp.get("contractRet") != "SUCCESS":
         return False, f"Transaction failed: {resp.get('contractRet', 'UNKNOWN')}"
 
-    trigger_info = resp.get("trigger_info")
-    if not trigger_info:
-        return False, "No trigger_info — not a token transfer."
+    confirmations = resp.get("confirmations")
+    if isinstance(confirmations, bool) or not isinstance(confirmations, int) or confirmations < 1:
+        return False, "Transaction confirmation count is missing or invalid."
 
-    if trigger_info.get("contract_address") != USDT_TOKEN_ID:
-        return False, "Not a valid USDT TRC20 transaction."
+    # TronScan documents the sender at the top level using camelCase.
+    if not isinstance(resp.get("ownerAddress"), str) or not resp["ownerAddress"]:
+        return False, "Transaction sender (ownerAddress) is missing."
 
-    params = trigger_info.get("parameter", {})
-    recipient = params.get("_to", "")
-    if recipient != WALLET_ADDRESS:
-        return False, f"Recipient mismatch. Expected {WALLET_ADDRESS}, got {recipient}."
+    ts = resp.get("timestamp")
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
+        return False, "Transaction timestamp is missing or invalid."
 
-    if not resp.get("owner_address"):
-        return False, "Sender address missing."
+    try:
+        tx_time = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return False, "Transaction timestamp is invalid."
 
-    ok, err, amount = _parse_tx_amount(trigger_info)
-    if not ok:
-        return False, err
-
-    lo = expected_amount - AMOUNT_TOLERANCE
-    hi = expected_amount + AMOUNT_TOLERANCE
-    if not (lo <= amount <= hi):
-        return False, (
-            f"Amount mismatch. Expected {expected_amount:.2f}±{AMOUNT_TOLERANCE} USDT, "
-            f"got {amount:.2f} USDT."
-        )
-
-    ts = resp.get("timestamp", 0)
-    if not ts:
-        return False, "Transaction timestamp missing."
-
-    tx_time = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
-    age = datetime.now(timezone.utc) - tx_time
+    now = datetime.now(timezone.utc)
+    age = now - tx_time
+    if age < timedelta(seconds=-60):
+        return False, "Transaction timestamp is in the future."
     if age > timedelta(hours=MAX_TX_AGE_HOURS):
         return False, (
             f"Transaction too old ({age.days}d {age.seconds // 3600}h). "
             f"Must be within {MAX_TX_AGE_HOURS}h."
         )
 
-    if resp.get("confirmed") is False:
-        return False, "Transaction not yet confirmed on blockchain."
+    events = resp.get("trc20TransferInfo")
+    if not isinstance(events, list) or not events:
+        return False, "No TRC20 transfer event was found in the transaction."
 
-    if resp.get("confirmations", 1) < 1:
-        return False, f"Insufficient confirmations: {resp.get('confirmations')}."
+    # Accept only a successful parsed Transfer event. Decoded trigger_info
+    # parameters are deliberately never used as payment evidence.
+    matching_events = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        if event.get("status") not in (0, "0"):
+            continue
+        if event.get("contract_address") != USDT_TOKEN_ID:
+            continue
+        if event.get("symbol") != "USDT":
+            continue
+        if event.get("type") != "Transfer":
+            continue
+        if event.get("tokenType") not in (None, "trc20"):
+            continue
+        if event.get("to_address") != WALLET_ADDRESS:
+            continue
+        matching_events.append(event)
 
-    return True, ""
+    if not matching_events:
+        return False, "No successful USDT transfer event to the configured wallet was found."
+
+    try:
+        expected = Decimal(str(expected_amount))
+        tolerance = Decimal(str(AMOUNT_TOLERANCE))
+    except InvalidOperation:
+        return False, "Configured plan amount is invalid."
+
+    for event in matching_events:
+        try:
+            decimals = int(event.get("decimals"))
+            raw_amount = event.get("amount_str")
+            if decimals != 6 or not isinstance(raw_amount, (str, int)):
+                continue
+            if isinstance(raw_amount, bool) or not re.fullmatch(r"[0-9]+", str(raw_amount)):
+                continue
+            actual = Decimal(int(raw_amount)) / (Decimal(10) ** decimals)
+        except (TypeError, ValueError, InvalidOperation, OverflowError):
+            continue
+
+        if expected - tolerance <= actual <= expected + tolerance:
+            return True, ""
+
+    return False, (
+        f"No matching successful USDT transfer amount. Expected "
+        f"{expected_amount:.2f}±{AMOUNT_TOLERANCE:g} USDT."
+    )
 
 def verify_usdt_transaction(
     tx_hash: str,
@@ -509,8 +554,8 @@ def verify_usdt_transaction(
     device_id: Optional[str] = None,
 ) -> Tuple[bool, str]:
     tx_hash = (tx_hash or "").strip()
-    if not tx_hash:
-        return False, "Transaction hash is empty."
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
+        return False, "Transaction hash must contain exactly 64 hexadecimal characters."
 
     if months not in VALID_PLAN_MONTHS:
         return False, f"Invalid months: {months}."
@@ -532,10 +577,14 @@ def verify_usdt_transaction(
             return False, "This transaction hash has already been used on this device."
 
     # درخواست شبکه خارج از Lock — جلوگیری از Deadlock
-    api_url = f"https://apilist.tronscan.org/api/transaction-info?hash={tx_hash}"
-    logger.info("Fetching transaction from blockchain: %s", api_url)
+    api_url = "https://apilist.tronscan.org/api/transaction-info"
+    logger.info("Fetching transaction from TronScan: %s", api_url)
 
-    resp = fetch_func(api_url, {}, {})
+    try:
+        resp = fetch_func(api_url, {"hash": tx_hash}, {})
+    except Exception as exc:
+        logger.warning("TronScan request failed: %s", exc)
+        return False, "Could not retrieve transaction from TronScan. Please retry later."
     if resp is None:
         return False, "Failed to fetch transaction data."
 
