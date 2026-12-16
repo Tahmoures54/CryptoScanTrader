@@ -779,6 +779,10 @@ def calculate_indicators_df(
     out["BB Width %"]  = _safe_divide(out["BB Upper"] - out["BB Lower"], mid) * 100.0
     out["BB_PercentB"] = _safe_divide(c - out["BB Lower"],
                                       out["BB Upper"] - out["BB Lower"])
+    if emit_prev:
+        out["Close_prev"] = c.shift(1)
+        out["BB_Upper_prev"] = out["BB Upper"].shift(1)
+        out["BB_Lower_prev"] = out["BB Lower"].shift(1)
 
     # ── ATR ──────────────────────────────────────────────────
     atr_p      = int(config.get("atr_period", 14))
