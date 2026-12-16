@@ -270,10 +270,35 @@ class TradingBot:
                 exc,
             )
 
+    def _require_bot_access(self) -> None:
+        """Re-check the current local entitlement before starting or placing entries.
+
+        Exit orders deliberately do not use this guard: an expired subscription
+        must never prevent the operator or risk manager from reducing exposure.
+        """
+        try:
+            from core.user_status import has_bot_access
+
+            allowed = bool(has_bot_access())
+        except Exception as exc:
+            raise RuntimeError(
+                "Unable to verify bot access; new trading is blocked."
+            ) from exc
+
+        if not allowed:
+            raise PermissionError(
+                "Bot access is not active. Renew Premium or activate the bot trial "
+                "before starting or placing new entries."
+            )
+
     def _submit_order_with_intent(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
         """Persist an idempotent order intent before sending any exchange request."""
+        # Revalidate every entry at the execution boundary, not only in the GUI.
+        # Closing orders remain available after entitlement expiry.
+        if intent != "close":
+            self._require_bot_access()
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
         self.pending_orders[intent_key] = {
@@ -435,6 +460,7 @@ class TradingBot:
                 )
             if self.running:
                 return
+            self._require_bot_access()
             self._stop_event.clear()
             self.running = True
             self.thread  = threading.Thread(
@@ -1021,6 +1047,16 @@ class TradingBot:
     # ──────────────────────────────────────────────────────────────────
 
     def _process_pending_orders(self) -> None:
+        if not self.pending_orders:
+            return
+        try:
+            self._require_bot_access()
+        except (PermissionError, RuntimeError) as exc:
+            # Keep confirmations queued. They must not be silently discarded
+            # just because access expired or the status file is unavailable.
+            logger.warning("Pending entries paused: %s", exc)
+            return
+
         now = datetime.now()
         for order_id, order in list(self.pending_orders.items()):
 
