@@ -535,6 +535,15 @@ class TradingBot:
                     f"Order history query failed for {symbol}: {str(exc)[:200]}"
                 )
 
+        protective_lists: List[Dict[str, Any]] = []
+        protective_lists_available = True
+        if str(getattr(self.config, "exchange", "")).lower() == "binance":
+            try:
+                protective_lists = self.exchange.get_open_protective_ocos()
+            except Exception as exc:
+                protective_lists_available = False
+                errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
+
         known_orders = list(open_orders) + list(history)
         pending_report: List[Dict[str, Any]] = []
         for key, item in self.pending_orders.items():
@@ -621,6 +630,8 @@ class TradingBot:
             "automatic_clear": False,
             "balances_available": not any(e.startswith("Balance query") for e in errors),
             "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
+            "protective_order_lists_available": protective_lists_available,
+            "open_protective_order_lists": protective_lists,
             "order_history_symbols_checked": symbols,
             "pending_orders": pending_report,
             "positions": position_report,
