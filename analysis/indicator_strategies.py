@@ -84,11 +84,11 @@ def bollinger_strategy(row: Any) -> Dict[str, Any]:
     prev_close = _number(row, "Close_prev", "close_prev")
     prev_lower = _number(row, "BB_Lower_prev", "BB Lower_prev")
     prev_upper = _number(row, "BB_Upper_prev", "BB Upper_prev")
-    if None in (close, lower, upper, prev_close, prev_lower, prev_upper):
-        return _result(0, "Bollinger strategy: current and previous close/bands are required.")
-    if prev_close <= prev_lower and close > lower:
+    if None in (close, lower, upper, prev_close):
+        return _result(0, "Bollinger strategy: current close/bands and previous close are required.")
+    if prev_lower is not None and prev_close <= prev_lower and close > lower:
         return _result(1, "Price re-entered above the lower Bollinger Band.")
-    if prev_close >= prev_upper and close < upper:
+    if prev_upper is not None and prev_close >= prev_upper and close < upper:
         return _result(-1, "Price re-entered below the upper Bollinger Band.")
     return _result(0, "No Bollinger Band re-entry signal.")
 
