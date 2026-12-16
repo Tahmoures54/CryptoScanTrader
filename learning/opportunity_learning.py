@@ -393,8 +393,18 @@ class OpportunityLearning:
                 entry = _float(trade.get("entry_price"))
                 exit_price = _float(trade.get("exit_price"))
                 net = _float(trade.get("net_return_pct"))
-                entry_time = _parse_time(trade.get("entry_time"))
-                exit_time = _parse_time(trade.get("exit_time"))
+                try:
+                    if not trade.get("entry_time") or not trade.get("exit_time"):
+                        raise ValueError("Missing fill timestamps")
+                    entry_time = datetime.fromisoformat(
+                        str(trade["entry_time"]).replace("Z", "+00:00")
+                    ).replace(tzinfo=None)
+                    exit_time = datetime.fromisoformat(
+                        str(trade["exit_time"]).replace("Z", "+00:00")
+                    ).replace(tzinfo=None)
+                except (TypeError, ValueError):
+                    result["rejected"] += 1
+                    continue
                 verified = trade.get("exchange_verified") is True
                 net_confirmed = trade.get("pnl_is_net") is True
                 if (not exchange or not trade_id or not symbol or side not in ("long", "short")
@@ -516,6 +526,8 @@ class OpportunityLearning:
         data["holdout_accuracy"] = model.get("holdout_accuracy")
         data["majority_baseline_accuracy"] = model.get("majority_baseline_accuracy")
         data["beats_baseline"] = model.get("beats_baseline")
+        data["source_metrics"] = model.get("source_metrics", {})
+        data["training_source_counts"] = model.get("training_source_counts", {})
         return data
 
     def get_recent_opportunities(self, limit: int = 20) -> list[dict[str, Any]]:
