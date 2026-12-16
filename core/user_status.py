@@ -437,38 +437,13 @@ def activate_premium_plan(
     *,
     tx_hash: Optional[str] = None,
 ) -> None:
+    """Disabled compatibility entry point; local activation cannot prove payment."""
     if months not in VALID_PLAN_MONTHS:
         raise ValueError(
             f"Invalid plan duration: {months}. Must be one of {VALID_PLAN_MONTHS}."
         )
-
-    # Local callers cannot prove an on-chain payment. Premium activation is
-    # performed only by verify_usdt_transaction after validating a transfer.
     raise PermissionError(
         "Direct premium activation is disabled; use verify_usdt_transaction."
-    )
-
-    did = device_id or get_device_id()
-    with _STATUS_LOCK:
-        st = _read_raw(did)
-        if st.get("device_id") != did:
-            st = {"device_id": did}
-        st = _normalize(st, did)
-
-        expiry = (
-            datetime.now(timezone.utc) + timedelta(days=months * 30)
-        ).strftime("%Y-%m-%d")
-
-        st["plan"] = f"{months}months"
-        st["trial_active"] = False
-        st["trial_start"] = None
-        st["plan_expiry"] = expiry
-
-        _write_raw(st, did)
-
-    logger.info(
-        "Premium plan activated: %d months, expiry=%s, tx_hash=%s",
-        months, expiry, tx_hash,
     )
 
 # ══════════════════════════════════════════════════════════════
@@ -559,7 +534,6 @@ def _validate_tx_response(
 
     try:
         expected = Decimal(str(expected_amount))
-        tolerance = Decimal(str(AMOUNT_TOLERANCE))
     except InvalidOperation:
         return False, "Configured plan amount is invalid."
 
