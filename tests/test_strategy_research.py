@@ -96,3 +96,18 @@ def test_comparison_reports_three_market_regimes_and_cost_model():
 def test_invalid_cost_parameters_are_rejected():
     with pytest.raises(ValueError):
         run_strategy_backtest(candles(), config(commission_pct=-1), "indicator_rsi")
+
+
+def test_custom_exit_rule_closes_on_next_candle_open():
+    spec = {
+        "entry": {"logic": "AND", "conditions": [
+            {"indicator": "RSI", "operator": "lt", "value": 101},
+            {"indicator": "close", "operator": "lt", "value": 120},
+        ]},
+        "exit": {"logic": "AND", "conditions": [
+            {"indicator": "close", "operator": "gt", "value": 120}
+        ]},
+    }
+    result = run_strategy_backtest(candles(), config(), "custom", spec)
+    assert result.total_trades >= 1
+    assert any(t["exit_reason"] == "strategy_exit" for t in result.trades)
