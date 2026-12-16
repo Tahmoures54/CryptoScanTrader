@@ -182,3 +182,14 @@ def test_strategy_ranking_excludes_insufficient_trade_samples():
     assert result["ranking_min_trades"] == 10
     assert all(item["trades"] >= 10 for item in result["ranking"])
     assert all(item["trades"] < 10 for item in result["ranking_excluded"])
+
+
+
+def test_walk_forward_rejects_overlapping_holdout_windows():
+    from backtesting.strategy_research import walk_forward_validate
+
+    with pytest.raises(ValueError, match="prevent overlapping"):
+        walk_forward_validate(
+            candles(520), config(), "custom", always_enter_custom(),
+            test_bars=50, step_bars=25,
+        )
