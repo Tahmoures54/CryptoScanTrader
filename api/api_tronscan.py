@@ -1,6 +1,8 @@
 import re
 from typing import Any, Dict, Optional
 
+from api.api_base import ApiBaseClient
+
 _TRON_ADDR_RE = re.compile(r"^T[1-9A-HJ-NP-Za-km-z]{33}$")
 
 
@@ -44,7 +46,7 @@ class TronscanClient(ApiBaseClient):
             params["contract_address"] = contract_address
         return self._request(f"{self.BASE_URL}/token_trc20/transfers", params=params)
 
-    # Alias برای سازگاری عقب‌رو
+    # Alias for backward compatibility.
     def get_token_transfers(self, address, limit=20, start=0, token=None):
         return self.get_trc20_transfers(
             address=address,
