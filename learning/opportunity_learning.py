@@ -232,8 +232,10 @@ class OpportunityLearning:
         mae = max(float(item["mae_pct"] or 0), -move)
         stop_move = -float(item["stop_loss_pct"])
         target_move = float(item["take_profit_pct"])
-        high = _float(row.get("High") or row.get("high"))
-        low = _float(row.get("Low") or row.get("low"))
+        # Only consume explicitly scoped observation-range fields. Generic
+        # 24h High/Low values may include prices from before signal time.
+        high = _float(row.get("Observation High"))
+        low = _float(row.get("Observation Low"))
         stop_hit = target_hit = False
         if side == "long":
             stop_price, target_price = entry * (1 - item["stop_loss_pct"] / 100), entry * (1 + item["take_profit_pct"] / 100)
@@ -299,11 +301,12 @@ class OpportunityLearning:
                         "ORDER BY observed_at DESC LIMIT 20",
                         (symbol, side),
                     ).fetchall()
-                    match = None
-                    for candidate in candidates:
-                        if abs((_parse_time(candidate["observed_at"]) - entry_time).total_seconds()) <= 48 * 3600:
-                            match = candidate
-                            break
+                    eligible = [
+                        (abs((_parse_time(candidate["observed_at"]) - entry_time).total_seconds()), candidate)
+                        for candidate in candidates
+                    ]
+                    eligible = [pair for pair in eligible if pair[0] <= 48 * 3600]
+                    match = min(eligible, key=lambda pair: pair[0])[1] if eligible else None
                     if match:
                         opportunity_id = match["opportunity_id"]
                         conn.execute(
