@@ -28,6 +28,13 @@ def _bot(monkeypatch, fill_qty=1.0, status="closed"):
             "status": status,
         }),
         place_protective_oco=Mock(return_value={"order_list_id": "oco-1"}),
+        cancel_order=Mock(return_value={"status": "canceled"}),
+        get_order_status=Mock(return_value={
+            "order_id": "entry-1",
+            "executed_price": 101.0,
+            "executed_qty": fill_qty,
+            "status": "canceled",
+        }),
     )
     bot.positions = {}
     bot.pending_orders = {}
@@ -57,6 +64,8 @@ def test_partial_direct_fill_is_protected_while_recovery_lock_stays_active(monke
 
     bot._open_position("BTC/USDT", "long", {})
 
+    bot.exchange.cancel_order.assert_called_once_with("BTC/USDT", "entry-1")
+    bot.exchange.get_order_status.assert_called_once_with("BTC/USDT", "entry-1")
     bot.exchange.place_protective_oco.assert_called_once()
     assert bot.exchange.place_protective_oco.call_args.kwargs["quantity"] == 0.4
     assert bot.positions["BTC/USDT"]["protection_status"] == "active"
