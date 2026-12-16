@@ -643,7 +643,10 @@ class CryptoScannerApp:
             quote = self._get_bot_quote(default="USDT")
             self.latest_signals = df.apply(
                 lambda r: {
-                    "Symbol": r.get("Symbol", "").upper(),
+                    # Preserve the full point-in-time indicator snapshot for ML
+                    # and the paper signal tracker, not just the display columns.
+                    **r.to_dict(),
+                    "Symbol": str(r.get("Symbol", "")).upper(),
                     "AssetKey": r.get("AssetKey", f"unknown:{r.get('Symbol', '')}"),
                     "Slug": r.get("Slug", ""),
                     "Pair": make_pair(r.get("Symbol", ""), quote),
