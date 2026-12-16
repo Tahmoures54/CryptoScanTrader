@@ -59,6 +59,8 @@ def _get_cmc_list(limit: int = 1000) -> list[dict[str, Any]]:
                 "name": item.get("name"),
                 "market_cap": _number(quote.get("marketCap")),
                 "quote_volume_24h": _number(quote.get("volume24h")),
+                "slug": item.get("slug"),
+                "tags": item.get("tags") or [],
                 "universe_source": "CoinMarketCap",
             })
         return coins
@@ -85,6 +87,8 @@ def _get_binance_list(limit: int, client: BinanceClient | None = None) -> list[d
                 "name": symbol,
                 "market_cap": None,
                 "quote_volume_24h": _number(ticker.get("quoteVolume")),
+                "slug": symbol.lower(),
+                "tags": [],
                 "universe_source": "Binance",
             })
         coins.sort(key=lambda coin: coin["quote_volume_24h"] or 0, reverse=True)
@@ -110,6 +114,8 @@ def _get_coingecko_list(limit: int, client: CoinGeckoClient | None = None) -> li
                 "market_cap": _number(item.get("market_cap")),
                 "quote_volume_24h": _number(item.get("total_volume")),
                 "coingecko_id": item.get("id"),
+                "slug": item.get("id"),
+                "tags": item.get("categories") or [],
                 "universe_source": "CoinGecko Public API",
             })
         return coins[:limit]
@@ -155,6 +161,8 @@ def _process_coin(coin: dict[str, Any], binance_client: BinanceClient) -> dict |
         indicators["Market Cap"] = coin.get("market_cap")
         indicators["Quote Volume (24h)"] = coin.get("quote_volume_24h")
         indicators["Universe Source"] = coin.get("universe_source")
+        indicators["Slug"] = coin.get("slug") or coin.get("coingecko_id") or symbol.lower()
+        indicators["Tags"] = coin.get("tags") or []
         indicators["Market Data Source"] = "Binance"
         return indicators
     except Exception as exc:
