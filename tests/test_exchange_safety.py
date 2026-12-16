@@ -75,6 +75,7 @@ def test_binance_oco_uses_native_order_list_once():
     )
     client = _client(exchange)
     client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
 
     result = client.place_protective_oco(
@@ -149,3 +150,13 @@ def test_binance_oco_cancel_and_open_list_queries_use_native_endpoints():
     assert exchange.request.call_args_list[1].args[:3] == (
         "openOrderList", "private", "GET"
     )
+
+
+def test_binance_oco_refuses_production_mode():
+    exchange = SimpleNamespace()
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="explicitly enabled Testnet"):
+        client.place_protective_oco("BTC/USDT", 0.01, 62000, 70000)
