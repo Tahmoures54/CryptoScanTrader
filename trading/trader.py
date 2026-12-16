@@ -1447,6 +1447,9 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            if self.positions[order["symbol"]]["entry_fee_quote"] is None:
+                self.recovery_required = True
+                self.positions[order["symbol"]]["fee_status"] = "entry_fee_unavailable"
             self._persist_state()
 
         # A fully filled Binance Spot entry is not considered operational until
@@ -1791,6 +1794,9 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            if self.positions[symbol]["entry_fee_quote"] is None:
+                self.recovery_required = True
+                self.positions[symbol]["fee_status"] = "entry_fee_unavailable"
             self._persist_state()
 
         # Direct and confirmation-based entries must use the same protection
