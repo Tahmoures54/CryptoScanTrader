@@ -129,6 +129,7 @@ class TradingBot:
         self.positions:     Dict[str, Dict] = {}
         self.pending_orders: Dict[str, Dict] = {}
         self.recovery_required = False
+        self.recovery_report: Optional[Dict[str, Any]] = None
         self.state_file = self._resolve_state_file()
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
@@ -170,6 +171,18 @@ class TradingBot:
                 self.trading_pairs_resolved[s] = self.exchange.resolve_symbol(s)
             except Exception:
                 logger.warning("Could not resolve configured pair %s", s)
+
+        if self.recovery_required:
+            try:
+                self.inspect_recovery()
+            except Exception as exc:
+                self.recovery_report = {
+                    "complete": False,
+                    "recovery_required": True,
+                    "automatic_clear": False,
+                    "errors": [str(exc)[:300]],
+                    "operator_action": "Inspect the exchange manually; trading remains blocked.",
+                }
 
         if auto_start:
             if self.recovery_required:
@@ -403,7 +416,158 @@ class TradingBot:
                 "pending_count":   len(self.pending_orders),
                 "recovery_required": self.recovery_required,
                 "state_file": str(self.state_file),
+                "recovery_report_available": self.recovery_report is not None,
+                "recovery_report_complete": (
+                    bool(self.recovery_report.get("complete"))
+                    if self.recovery_report else False
+                ),
             }
+
+    def inspect_recovery(self) -> Dict[str, Any]:
+        """
+        Read-only reconciliation snapshot. This method never clears local state,
+        cancels orders, or resumes trading. An operator must decide what each
+        exchange-side order/fill represents before exposure can be changed.
+        """
+        if not self.recovery_required:
+            report = {
+                "complete": True,
+                "recovery_required": False,
+                "automatic_clear": False,
+                "positions": [],
+                "pending_orders": [],
+                "errors": [],
+            }
+            self.recovery_report = report
+            return report
+
+        errors: List[str] = []
+        balances: Dict[str, float] = {}
+        open_orders: List[Dict[str, Any]] = []
+        history: List[Dict[str, Any]] = []
+
+        try:
+            balances = self.exchange.get_balances()
+        except Exception as exc:
+            errors.append(f"Balance query failed: {str(exc)[:200]}")
+
+        try:
+            open_orders = self.exchange.get_open_orders()
+        except Exception as exc:
+            errors.append(f"Open-order query failed: {str(exc)[:200]}")
+
+        symbols = sorted({
+            str(item.get("symbol"))
+            for item in self.pending_orders.values()
+            if item.get("symbol")
+        })
+        for symbol in symbols:
+            try:
+                history.extend(self.exchange.get_order_history(symbol, limit=100))
+            except Exception as exc:
+                errors.append(
+                    f"Order history query failed for {symbol}: {str(exc)[:200]}"
+                )
+
+        known_orders = list(open_orders) + list(history)
+        pending_report: List[Dict[str, Any]] = []
+        for key, item in self.pending_orders.items():
+            client_id = str(item.get("client_order_id") or "")
+            order_id = str(item.get("order_id") or "")
+            matches = []
+            for order in known_orders:
+                raw = order.get("raw") or {}
+                raw_info = raw.get("info") if isinstance(raw, dict) else {}
+                raw_info = raw_info if isinstance(raw_info, dict) else {}
+                candidate_client = str(
+                    order.get("client_order_id")
+                    or raw.get("clientOrderId")
+                    or raw_info.get("clientOrderId")
+                    or raw_info.get("clientOrderID")
+                    or ""
+                )
+                candidate_id = str(order.get("order_id") or "")
+                if (client_id and candidate_client == client_id) or (
+                    order_id and candidate_id == order_id
+                ):
+                    matches.append(order)
+
+            if len(matches) == 1:
+                matched = matches[0]
+                pending_report.append({
+                    "local_key": key,
+                    "match": "exact_exchange_order_match",
+                    "order_id": matched.get("order_id"),
+                    "client_order_id": client_id or None,
+                    "symbol": matched.get("symbol") or item.get("symbol"),
+                    "side": matched.get("side") or item.get("side"),
+                    "status": matched.get("status"),
+                    "executed_qty": matched.get("executed_qty"),
+                    "executed_price": matched.get("executed_price"),
+                })
+            elif len(matches) > 1:
+                pending_report.append({
+                    "local_key": key,
+                    "match": "ambiguous_multiple_exchange_orders",
+                    "match_count": len(matches),
+                })
+            else:
+                pending_report.append({
+                    "local_key": key,
+                    "match": "not_found_in_returned_orders",
+                    "symbol": item.get("symbol"),
+                    "client_order_id": client_id or None,
+                    "order_id": order_id or None,
+                })
+
+        position_report: List[Dict[str, Any]] = []
+        quote = str(getattr(self.config, "quote_currency", "USDT")).upper()
+        for symbol, position in self.positions.items():
+            base = str(symbol).split("/", 1)[0].split(":", 1)[0].upper()
+            position_report.append({
+                "symbol": symbol,
+                "local_quantity": position.get("quantity"),
+                "exchange_free_base_balance": balances.get(base),
+                "base_asset": base,
+                "balance_is_attributable_to_bot": False,
+                "note": (
+                    "Spot balances may include manually held assets or other strategies; "
+                    "a balance match does not prove ownership or trade attribution."
+                ),
+            })
+
+        report = {
+            "checked_at": datetime.now().isoformat(),
+            "complete": not errors,
+            "recovery_required": True,
+            "automatic_clear": False,
+            "balances_available": not any(e.startswith("Balance query") for e in errors),
+            "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
+            "order_history_symbols_checked": symbols,
+            "pending_orders": pending_report,
+            "positions": position_report,
+            "open_protective_order_candidates": [
+                {
+                    "symbol": order.get("symbol"),
+                    "side": order.get("side"),
+                    "type": order.get("type"),
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                }
+                for order in open_orders
+                if any(token in str(order.get("type") or "").lower()
+                       for token in ("stop", "trigger", "take_profit"))
+            ],
+            "errors": errors,
+            "operator_action": (
+                "Compare each order and fill with the exchange UI, verify remaining "
+                "base-asset exposure and protective orders, then document the decision. "
+                "This report is read-only and never unlocks trading."
+            ),
+            "quote_currency": quote,
+        }
+        self.recovery_report = report
+        return report
 
     # ──────────────────────────────────────────────────────────────────
     # Main Loop
