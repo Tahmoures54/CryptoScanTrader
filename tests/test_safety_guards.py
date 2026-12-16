@@ -119,6 +119,13 @@ def test_partial_entry_fill_blocks_new_trading_until_reconciled(tmp_path):
         "executed_qty": 0.1,
         "executed_price": 101.0,
     }
+    bot.exchange.cancel_order.return_value = {"status": "canceled"}
+    bot.exchange.get_order_status.return_value = {
+        "order_id": "entry-partial",
+        "status": "canceled",
+        "executed_qty": 0.1,
+        "executed_price": 101.0,
+    }
     bot.config = SimpleNamespace(
         quote_currency="USDT",
         risk_per_trade=1.0,
