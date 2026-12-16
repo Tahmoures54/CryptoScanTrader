@@ -535,7 +535,7 @@ class OpportunityLearning:
     def get_recent_opportunities(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
+                "SELECT opportunity_id,symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
                 "mfe_pct,mae_pct,execution_status,execution_reason,source,shadow_probability,paper_trade_id "
                 "FROM opportunities ORDER BY observed_at DESC LIMIT ?",
                 (max(1,min(int(limit),100)),),
