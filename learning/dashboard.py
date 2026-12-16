@@ -294,7 +294,7 @@ class LearningDashboard:
         ).pack(side="left", padx=4)
         self.opportunity_status = tk.Label(
             toolbar,
-            text="Training uses paper trades and all observed signals only. Live trades are excluded.",
+            text="Training accepts Paper, observed signals, vetted backtests, and verified closed exchange fills.",
             fg=Theme.FG_MUTED,
             bg=Theme.BG_TAB,
             font=_get_font(9),
@@ -324,10 +324,16 @@ class LearningDashboard:
         if result.get("trained"):
             baseline = result.get("majority_baseline_accuracy", 0) * 100
             accuracy = result.get("holdout_accuracy", 0) * 100
+            source_metrics = result.get("source_metrics", {})
+            source_status = " | ".join(
+                f"{source}: {metrics.get('accuracy', 0) * 100:.0f}% ({metrics.get('samples', 0)} test)"
+                for source, metrics in sorted(source_metrics.items())
+            )
             status = (
                 f"Shadow model trained: {result.get('samples')} samples | "
-                f"holdout accuracy {accuracy:.1f}% vs baseline {baseline:.1f}%. "
-                "It does not control live or paper entries."
+                f"holdout accuracy {accuracy:.1f}% vs baseline {baseline:.1f}%."
+                + (f" By source: {source_status}." if source_status else "")
+                + " It does not control live or paper entries."
             )
             self.opportunity_status.config(text=status, fg=Theme.FG_GREEN)
         else:
@@ -444,6 +450,7 @@ class LearningDashboard:
         cards = [
             ("Observed signals", summary.get("signals", 0)),
             ("Paper samples", summary.get("paper", 0)),
+            ("Verified real fills", summary.get("real_trades", 0)),
             ("Missed wins", summary.get("missed_wins", 0)),
             ("Missed losses", summary.get("missed_losses", 0)),
             ("Tracking", summary.get("tracking", 0)),
@@ -462,7 +469,8 @@ class LearningDashboard:
         note = (
             "Training sources: paper trades + executed/unexecuted directional signals + vetted backtests. "
             "Unexecuted signals are evaluated with conservative simulated exits. "
-            "Live exchange trade history is not imported. Model mode: shadow only."
+            "Verified real fills are imported separately and never double-count a linked signal. "
+            "Source-balanced training and per-source holdout metrics are used. Model mode: shadow only."
         )
         tk.Label(
             self.opportunities_content, text=note, justify="left", wraplength=900,
