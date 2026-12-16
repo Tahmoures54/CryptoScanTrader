@@ -1076,7 +1076,7 @@ class TradingBot:
         entry = float(pos["entry_price"])
         gross = (exit_price - entry) * executed_qty
         exit_fee = self._fee_in_quote(
-            {"fee": exchange_fee}, symbol, exit_price, self.config.quote_currency
+            {"fee": exchange_fee}, symbol, exit_price, getattr(self.config, "quote_currency", "USDT")
         )
         entry_fee = pos.get("entry_fee_quote")
         if exit_fee is None or entry_fee is None:
@@ -1190,7 +1190,7 @@ class TradingBot:
         original_qty = float(pos["quantity"])
         entry_fee_total = pos.get("entry_fee_quote")
         exit_fee = self._fee_in_quote(
-            order, symbol, exit_price, self.config.quote_currency
+            order, symbol, exit_price, getattr(self.config, "quote_currency", "USDT")
         )
         gross_pnl = (
             (exit_price - pos["entry_price"]) * qty
@@ -1358,7 +1358,7 @@ class TradingBot:
     ) -> None:
         try:
             balance = float(
-                self.exchange.get_balance(self.config.quote_currency)
+                self.exchange.get_balance(getattr(self.config, "quote_currency", "USDT"))
             )
         except Exception:
             balance = self.current_balance
@@ -1437,7 +1437,7 @@ class TradingBot:
                 "side":                "long",
                 "entry_price":         current_price,
                 "quantity":            qty,
-                "entry_fee_quote":     self._fee_in_quote(execution, order["symbol"], fill_price, self.config.quote_currency),
+                "entry_fee_quote":     self._fee_in_quote(execution, order["symbol"], fill_price, getattr(self.config, "quote_currency", "USDT")),
                 "stop_loss":           sl,
                 "take_profit":         tp,
                 "highest_price":       current_price,
@@ -1724,7 +1724,7 @@ class TradingBot:
 
         try:
             balance = float(
-                self.exchange.get_balance(self.config.quote_currency)
+                self.exchange.get_balance(getattr(self.config, "quote_currency", "USDT"))
             )
         except Exception:
             balance = self.current_balance
@@ -1784,7 +1784,7 @@ class TradingBot:
                 "side":                side,
                 "entry_price":         executed_price,
                 "quantity":            executed_qty,
-                "entry_fee_quote":     self._fee_in_quote(order, symbol, executed_price, self.config.quote_currency),
+                "entry_fee_quote":     self._fee_in_quote(order, symbol, executed_price, getattr(self.config, "quote_currency", "USDT")),
                 "stop_loss":           float(sl),
                 "take_profit":         float(tp),
                 "highest_price":       executed_price,
