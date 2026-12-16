@@ -334,6 +334,9 @@ class TradingBot:
         position["protection_status"] = "submitting"
         position["protection_client_order_id"] = client_id
         self._persist_state()
+        if self.recovery_required:
+            self.pending_orders[intent_key]["status"] = "protection_intent_persistence_failed"
+            raise RuntimeError("Could not durably persist the OCO intent; no exchange request was sent.")
         try:
             result = installer(
                 symbol=symbol,
