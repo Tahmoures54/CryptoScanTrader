@@ -90,6 +90,8 @@ def test_payment_verifier_rejects_unverified_or_mismatched_event(
 ):
     tx_hash = "c" * 64
     response = _response(tx_hash, **overrides)
+    if "owner_address" in overrides:
+        response.pop("ownerAddress", None)
     if event_change:
         response["trc20TransferInfo"][0].update(event_change)
 
