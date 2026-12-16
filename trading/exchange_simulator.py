@@ -462,7 +462,6 @@ class SimulatorClient(ExchangeBase):
                 self.current_time += interval_ms
             self._match_orders()
             self._save_state()
-            self._save_state()
 
     def force_update_prices(self, interval_ms: Optional[int] = None) -> None:
         """
@@ -500,6 +499,7 @@ class SimulatorClient(ExchangeBase):
 
             self.current_time += interval_ms
             self._match_orders()
+            self._save_state()
 
     # ──────────────────────────────────────────────────────────────────
     # Limit-order matching engine
