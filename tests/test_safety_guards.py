@@ -144,7 +144,7 @@ def test_partial_entry_fill_blocks_new_trading_until_reconciled(tmp_path):
 
     assert bot.positions["BTC/USDT"]["quantity"] == 0.1
     assert bot.recovery_required is True
-    assert any("partial-fill" in key for key in bot.pending_orders)
+    assert any(value["status"] == "partial_fill_review" for value in bot.pending_orders.values())
     assert bot.state_file.exists()
 
 
@@ -161,3 +161,25 @@ def test_live_exchange_is_blocked_until_recovery_and_protection_exist(monkeypatc
 
     with pytest.raises(RuntimeError, match="durable position recovery"):
         bot._init_exchange()
+
+
+
+def test_order_submission_timeout_persists_unknown_intent_and_blocks_restart(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.place_order.side_effect = TimeoutError("network timeout after submit")
+    with pytest.raises(TimeoutError):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.1, "entry")
+
+    assert bot.recovery_required is True
+    assert len(bot.pending_orders) == 1
+    intent = next(iter(bot.pending_orders.values()))
+    assert intent["status"] == "submission_unknown"
+    assert intent["client_order_id"].startswith("cs-")
+    assert bot.state_file.exists()
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+    assert restored.recovery_required is True
+    with pytest.raises(RuntimeError, match="manually reconciled"):
+        restored.start()
