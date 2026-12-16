@@ -9,7 +9,7 @@ A Python desktop application for cryptocurrency market scanning, technical analy
 The repository is undergoing a safety and reliability remediation. Features described in older documentation may be incomplete or unverified. In particular:
 - The current bot is spot-only.
 - Stop-loss and take-profit monitoring is performed by the running application; do not assume exchange-native protective orders are installed.
-- Position state is currently held in process memory. A process crash or forced termination can still require manual exchange reconciliation.
+- Open positions and pending execution intents are persisted atomically under the user's application-data directory. Restart is blocked when exposure or unresolved order state is recovered; an operator must reconcile it with the exchange before resuming.
 - Backtest and learner results are historical research outputs, not evidence of future profitability.
 
 ## Requirements
@@ -41,7 +41,7 @@ The application loads its GUI. The command-line flags currently supported are `-
 
 The simulator is the recommended default. Exchange testnet mode can be used for integration testing when supported by the selected exchange.
 
-Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Durable position recovery, exchange-native protective orders, and startup reconciliation are not yet implemented and tested together. Use the simulator or exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
+Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Local state persistence and pre-submit idempotent order intents are implemented, but automatic exchange reconciliation and exchange-native protective stop orders are not. Use the simulator or exchange testnet only. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
 
 CI runs the supported regression matrix on Python 3.10 and 3.11 and the complete test suite as a required blocking job on Python 3.11.
 
