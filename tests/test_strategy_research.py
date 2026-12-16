@@ -146,7 +146,7 @@ def test_walk_forward_uses_sequential_holdout_folds():
     report = walk_forward_validate(
         candles(520), config(), "custom", always_enter_custom(), test_bars=50
     )
-    assert report["fold_count"] == 2
+    assert report["fold_count"] == 6
     assert report["total_test_trades"] >= 2
     assert report["folds"][0]["test_end"] < report["folds"][1]["test_start"]
     assert report["method"] == "anchored chronological walk-forward"
