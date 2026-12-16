@@ -30,6 +30,20 @@ class TronscanClient(ApiBaseClient):
             raise ValueError(f"Invalid Tron address: {address}")
         return address
 
+    def get_transaction(self, tx_hash: str) -> Optional[Dict[str, Any]]:
+        if not tx_hash or not tx_hash.strip():
+            raise ValueError("tx_hash cannot be empty.")
+        return self._request(
+            f"{self.BASE_URL}/transaction-info",
+            params={"hash": tx_hash.strip()},
+        )
+
+    def get_account_info(self, address: str) -> Optional[Dict[str, Any]]:
+        return self._request(
+            f"{self.BASE_URL}/account",
+            params={"address": self._clean_address(address)},
+        )
+
     def get_trc20_transfers(
         self,
         address: str,
@@ -39,18 +53,39 @@ class TronscanClient(ApiBaseClient):
     ) -> Optional[Dict[str, Any]]:
         params = {
             "address": self._clean_address(address),
-            "limit": min(limit, self.MAX_LIMIT),
-            "start": max(start, 0),
+            "limit": min(max(int(limit), 1), self.MAX_LIMIT),
+            "start": max(int(start), 0),
         }
         if contract_address:
             params["contract_address"] = contract_address
         return self._request(f"{self.BASE_URL}/token_trc20/transfers", params=params)
 
-    # Alias for backward compatibility.
+    # Backward-compatible method name and argument shape.
     def get_token_transfers(self, address, limit=20, start=0, token=None):
         return self.get_trc20_transfers(
             address=address,
             contract_address=token,
             limit=limit,
             start=start,
+        )
+
+    def get_account_tokens(self, address: str, token_type: int = 20) -> Optional[Dict[str, Any]]:
+        return self._request(
+            f"{self.BASE_URL}/account/tokens",
+            params={
+                "address": self._clean_address(address),
+                "token_id": "",
+                "show": 0,
+                "sortType": 0,
+                "sortBy": 0,
+                "limit": self.DEFAULT_TOKEN_LIMIT,
+            },
+        )
+
+    def get_block(self, block_number: int) -> Optional[Dict[str, Any]]:
+        if block_number < 0:
+            raise ValueError("block_number must be non-negative.")
+        return self._request(
+            f"{self.BASE_URL}/block",
+            params={"number": block_number},
         )
