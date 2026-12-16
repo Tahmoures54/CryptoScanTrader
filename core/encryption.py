@@ -572,7 +572,13 @@ def init_scan_limit() -> int:
     مقدار فعلی limit.
     """
     key_path = os.path.join(APPDATA_DIR, "limit_key.key")
-    key = _load_or_create_key_file(key_path)
+    try:
+        key = _load_or_create_key_file(key_path)
+    except RuntimeError:
+        logger.exception(
+            "Scan-limit encryption key is unavailable; denying refresh allowance."
+        )
+        return 0
 
     if not os.path.exists(ENCRYPTED_LIMIT_FILE):
         encrypted = encrypt_scan_limit(DAILY_FREE_REFRESH_LIMIT, key)
