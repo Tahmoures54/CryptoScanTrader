@@ -71,3 +71,11 @@ source, so a large Paper or backtest history cannot dominate the model unchecked
 This is an ingestion capability only. The current trading bot's live execution
 remains disabled; no live orders are enabled by importing real trade records.
 The caller must obtain and verify fills from the exchange before invoking the API.
+
+
+**Verification boundary:** `exchange_verified=True` is an explicit assertion by
+the trusted importer, not cryptographic proof performed by this module. Only
+trusted code that has reconciled the complete round-trip against the exchange's
+order and trade history should call the importer. For a position closed through
+multiple partial fills, aggregate the fills and fees into one completed-trade
+record before import.
