@@ -402,8 +402,8 @@ class OpportunityLearning:
                 SUM(CASE WHEN source='paper' THEN 1 ELSE 0 END) AS paper,
                 SUM(CASE WHEN source='signal' THEN 1 ELSE 0 END) AS signals,
                 SUM(CASE WHEN source='backtest' THEN 1 ELSE 0 END) AS backtests,
-                SUM(CASE WHEN execution_status='unexecuted' AND outcome='win' THEN 1 ELSE 0 END) AS missed_wins,
-                SUM(CASE WHEN execution_status='unexecuted' AND outcome='loss' THEN 1 ELSE 0 END) AS missed_losses,
+                SUM(CASE WHEN source='signal' AND execution_status='unexecuted' AND outcome='win' THEN 1 ELSE 0 END) AS missed_wins,
+                SUM(CASE WHEN source='signal' AND execution_status='unexecuted' AND outcome='loss' THEN 1 ELSE 0 END) AS missed_losses,
                 SUM(CASE WHEN outcome='win' THEN 1 ELSE 0 END) AS wins,
                 SUM(CASE WHEN outcome='loss' THEN 1 ELSE 0 END) AS losses
                 FROM opportunities
