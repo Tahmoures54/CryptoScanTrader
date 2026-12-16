@@ -660,6 +660,45 @@ class CCXTClient(ExchangeBase):
 
         return [self._parse_order(o) for o in (orders or [])]
 
+    def _enrich_order_fee_from_trades(self, order: Dict[str, Any]) -> Dict[str, Any]:
+        """Recover commissions from exchange trade fills when order payload omits them."""
+        if order.get("fee") is not None or order.get("fees") is not None:
+            return order
+        fetch_trades = getattr(self.exchange, "fetch_my_trades", None)
+        symbol = order.get("symbol")
+        order_id = str(order.get("order_id") or "")
+        if not callable(fetch_trades) or not symbol or not order_id:
+            return order
+        try:
+            trades = self._call(fetch_trades, symbol, None, 1000)
+        except Exception:
+            return order
+        totals: Dict[str, float] = {}
+        for trade in trades or []:
+            if str(trade.get("order") or "") != order_id:
+                continue
+            raw_fees = trade.get("fees")
+            if raw_fees is None:
+                raw_fee = trade.get("fee")
+                raw_fees = [raw_fee] if isinstance(raw_fee, dict) else []
+            for fee in raw_fees or []:
+                if not isinstance(fee, dict) or fee.get("cost") is None:
+                    continue
+                currency = str(fee.get("currency") or "").upper()
+                try:
+                    cost = float(fee["cost"])
+                except (TypeError, ValueError):
+                    continue
+                if currency and cost >= 0:
+                    totals[currency] = totals.get(currency, 0.0) + cost
+        if totals:
+            normalized = [
+                {"cost": cost, "currency": currency}
+                for currency, cost in totals.items()
+            ]
+            order["fee"] = normalized[0] if len(normalized) == 1 else normalized
+        return order
+
     def get_order_status(self, symbol: str, order_id: str) -> Dict[str, Any]:
         formatted = self.resolve_symbol(symbol)
         params = self._ensure_recv_window({})
@@ -667,7 +706,7 @@ class CCXTClient(ExchangeBase):
             raw = self._call(self.exchange.fetch_order, order_id, formatted, params)
         except Exception:
             raw = self._call(self.exchange.fetch_order, order_id, formatted)
-        return self._parse_order(raw)
+        return self._enrich_order_fee_from_trades(self._parse_order(raw))
 
     def get_order_history(
         self, symbol: Optional[str] = None, limit: int = 100
@@ -692,7 +731,10 @@ class CCXTClient(ExchangeBase):
                     f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
                 ) from exc
 
-        return [self._parse_order(o) for o in (orders or [])]
+        return [
+            self._enrich_order_fee_from_trades(self._parse_order(o))
+            for o in (orders or [])
+        ]
 
     def get_positions(self) -> List[Dict[str, Any]]:
         if not self.futures:
