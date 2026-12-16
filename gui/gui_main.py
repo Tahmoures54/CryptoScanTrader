@@ -398,9 +398,28 @@ class CryptoScannerApp:
                     fetch_count = 250
 
                 df = build_binance_dataframe(limit=fetch_count, max_workers=3)
+                source_info = df.attrs.get("data_sources", {}) if isinstance(df, pd.DataFrame) else {}
+                universe_source = source_info.get("universe", "Unknown")
+                failed_sources = source_info.get("failed_sources", [])
+                if failed_sources:
+                    fallback_notice = (
+                        f"⚠ Data source fallback: {', '.join(failed_sources)} unavailable; "
+                        f"using {universe_source} for the market list."
+                    )
+                    logger.warning(fallback_notice)
+                    self._ui_status(fallback_notice)
+                else:
+                    self._ui_status(f"Market list: {universe_source}; candles: Binance.")
 
                 if df.empty:
-                    self.root.after(0, lambda: messagebox.showwarning("No Data", "No coins retrieved from Binance."))
+                    detail = (
+                        f"No valid Binance candle data was returned. "
+                        f"Market list source: {universe_source}. "
+                        "The scanner did not generate signals from incomplete data."
+                    )
+                    if failed_sources:
+                        detail += f" Failed sources: {', '.join(failed_sources)}."
+                    self.root.after(0, lambda msg=detail: messagebox.showwarning("Market Data Unavailable", msg))
                     return
 
                 # 🔴 FIX v6.0.6: Map 'close' to 'Price' so SignalTracker can evaluate open trades!
@@ -673,7 +692,25 @@ class CryptoScannerApp:
             self.latest_signals = []
 
         self.apply_filter()
-        self.status_label.config(text=f"✅ Last refreshed: {datetime.now():%H:%M:%S} | Tracking signals...")
+        source_info = df.attrs.get("data_sources", {}) if isinstance(df, pd.DataFrame) else {}
+        universe_source = source_info.get("universe")
+        candle_source = source_info.get("candles")
+        failed_sources = source_info.get("failed_sources", [])
+        if universe_source and candle_source:
+            if failed_sources:
+                status_text = (
+                    f"⚠ Refreshed {datetime.now():%H:%M:%S} | "
+                    f"List: {universe_source} | Candles: {candle_source} | "
+                    f"Fallback after: {', '.join(failed_sources)}"
+                )
+            else:
+                status_text = (
+                    f"✅ Refreshed {datetime.now():%H:%M:%S} | "
+                    f"List: {universe_source} | Candles: {candle_source}"
+                )
+        else:
+            status_text = f"✅ Last refreshed: {datetime.now():%H:%M:%S} | Tracking signals..."
+        self.status_label.config(text=status_text)
 
         if self._pending_refresh:
             self._pending_refresh = False
