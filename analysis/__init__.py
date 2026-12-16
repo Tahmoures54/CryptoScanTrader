@@ -28,6 +28,8 @@ from .signals import (
     apply_strategy_to_df,
 )
 
+from .market_context import analyze_market_context
+
 from .risk import (
     CONFIG as RISK_CONFIG,
     assess_risk,
@@ -48,5 +50,5 @@ __all__ = [
     "SIGNALS_CONFIG", "is_valid_number", "advanced_signal_strategy", 
     "momentum_strategy", "mean_reversion_strategy", "apply_strategy_to_df",
     "RISK_CONFIG", "assess_risk", "assess_risk_batch", "compute_risk_score",
-    "enrich_market_data", "get_trading_decision"
+    "enrich_market_data", "get_trading_decision", "analyze_market_context"
 ]
