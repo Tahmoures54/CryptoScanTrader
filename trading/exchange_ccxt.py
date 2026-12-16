@@ -699,6 +699,54 @@ class CCXTClient(ExchangeBase):
             order["fee"] = normalized[0] if len(normalized) == 1 else normalized
         return order
 
+    def _enrich_orders_fees_from_trades(self, orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Enrich a batch of orders with actual fees using one trade-history read per symbol."""
+        missing_by_symbol: Dict[str, List[Dict[str, Any]]] = {}
+        for order in orders:
+            if order.get("fee") is None and order.get("fees") is None:
+                symbol = order.get("symbol")
+                if symbol and order.get("order_id"):
+                    missing_by_symbol.setdefault(symbol, []).append(order)
+        fetch_trades = getattr(self.exchange, "fetch_my_trades", None)
+        if not callable(fetch_trades):
+            return orders
+        for symbol, pending in missing_by_symbol.items():
+            try:
+                trades = self._call(fetch_trades, symbol, None, 1000)
+            except Exception:
+                continue
+            order_ids = {str(item.get("order_id")) for item in pending}
+            totals: Dict[str, Dict[str, float]] = {}
+            for trade in trades or []:
+                order_id = str(trade.get("order") or "")
+                if order_id not in order_ids:
+                    continue
+                raw_fees = trade.get("fees")
+                if raw_fees is None:
+                    raw_fee = trade.get("fee")
+                    raw_fees = [raw_fee] if isinstance(raw_fee, dict) else []
+                for fee in raw_fees or []:
+                    if not isinstance(fee, dict) or fee.get("cost") is None:
+                        continue
+                    currency = str(fee.get("currency") or "").upper()
+                    try:
+                        cost = float(fee["cost"])
+                    except (TypeError, ValueError):
+                        continue
+                    if currency and cost >= 0:
+                        totals.setdefault(order_id, {})[currency] = (
+                            totals.setdefault(order_id, {}).get(currency, 0.0) + cost
+                        )
+            for order in pending:
+                fees = totals.get(str(order.get("order_id")), {})
+                if fees:
+                    normalized = [
+                        {"cost": cost, "currency": currency}
+                        for currency, cost in fees.items()
+                    ]
+                    order["fee"] = normalized[0] if len(normalized) == 1 else normalized
+        return orders
+
     def get_order_status(self, symbol: str, order_id: str) -> Dict[str, Any]:
         formatted = self.resolve_symbol(symbol)
         params = self._ensure_recv_window({})
@@ -731,10 +779,8 @@ class CCXTClient(ExchangeBase):
                     f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
                 ) from exc
 
-        return [
-            self._enrich_order_fee_from_trades(self._parse_order(o))
-            for o in (orders or [])
-        ]
+        parsed_orders = [self._parse_order(o) for o in (orders or [])]
+        return self._enrich_orders_fees_from_trades(parsed_orders)
 
     def get_positions(self) -> List[Dict[str, Any]]:
         if not self.futures:
