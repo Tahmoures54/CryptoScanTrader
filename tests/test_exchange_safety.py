@@ -106,6 +106,7 @@ def test_binance_oco_rejects_invalid_price_relationship_before_submission():
     )
     client = _client(exchange)
     client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
 
     with pytest.raises(ValueError, match="stop-loss < last price < take-profit"):
@@ -124,6 +125,7 @@ def test_binance_oco_submission_is_not_retried_after_ambiguous_error():
     )
     client = _client(exchange)
     client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
 
     with pytest.raises(TimeoutError):
