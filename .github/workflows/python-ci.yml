@@ -37,10 +37,8 @@ jobs:
           tests/test_confidence.py
           tests/test_safety_guards.py
 
-  legacy-tests:
-    # Kept visible while known stale signal-tracker tests are repaired.
-    # This job is non-blocking; failures must not be interpreted as passing tests.
-    continue-on-error: true
+  full-suite:
+    # The complete test suite is now a required, blocking check.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
