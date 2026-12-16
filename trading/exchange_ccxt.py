@@ -528,8 +528,12 @@ class CCXTClient(ExchangeBase):
         except Exception:
             try:
                 orders = self._call(self.exchange.fetch_closed_orders, target, limit)
-            except Exception:
-                orders = []
+            except Exception as exc:
+                # An unavailable history endpoint is not equivalent to an empty
+                # history. Recovery must fail closed rather than hide uncertainty.
+                raise RuntimeError(
+                    f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
+                ) from exc
 
         return [self._parse_order(o) for o in (orders or [])]
 
@@ -590,6 +594,10 @@ class CCXTClient(ExchangeBase):
             "order_id": raw_order.get("id")
             or raw_order.get("orderId")
             or raw_order.get("clientOrderId"),
+            "client_order_id": raw_order.get("clientOrderId")
+            or raw_order.get("clientOrderID")
+            or (raw_order.get("info") or {}).get("clientOrderId")
+            or (raw_order.get("info") or {}).get("clientOrderID"),
             "symbol": raw_order.get("symbol"),
             "side": raw_order.get("side"),
             "type": raw_order.get("type"),
