@@ -347,7 +347,7 @@ def run_strategy_backtest(
                         "target": entry * (1 + config.take_profit_pct / 100),
                         "regime": str(work.iloc[i - 1]["market_regime"]),
                     }
-        mark = capital + (position["qty"] * float(row["close"]) if position else 0.0)
+        mark = capital + (position["qty"] * float(row["close"]) - position["entry_fee"] if position else 0.0)
         equity_curve.append(mark)
 
     if position is not None:
@@ -371,7 +371,7 @@ def run_strategy_backtest(
         by_regime[regime] = {
             "trades": len(subset), "net_pnl": round(sum(t.net_pnl for t in subset), 4),
             "win_rate_pct": round(len(subset_wins) / len(subset) * 100, 2) if subset else 0.0,
-            "profit_factor": round(sum(t.net_pnl for t in subset_wins) / abs(sum(t.net_pnl for t in subset_losses)), 3) if subset_losses else (float("inf") if subset_wins else 0.0),
+            "profit_factor": round(sum(t.net_pnl for t in subset_wins) / abs(sum(t.net_pnl for t in subset_losses)), 3) if subset_losses else (None if subset_wins else 0.0),
         }
     timestamps = work["timestamp"]
     return StrategyBacktestResult(
@@ -381,7 +381,7 @@ def run_strategy_backtest(
         net_pnl=round(net_pnl, 4), net_return_pct=round(net_pnl / config.initial_capital * 100, 4),
         total_trades=len(trades), wins=len(wins), losses=len(losses),
         win_rate_pct=round(len(wins) / len(trades) * 100, 2) if trades else 0.0,
-        profit_factor=round(gross_wins / gross_losses, 3) if gross_losses else (float("inf") if gross_wins else 0.0),
+        profit_factor=round(gross_wins / gross_losses, 3) if gross_losses else (None if gross_wins else 0.0),
         max_drawdown_pct=round(float(abs(np.nanmin(drawdowns))) if len(drawdowns) else 0.0, 3),
         sharpe_ratio=round(sharpe, 3), fees_paid=round(fees_paid, 4),
         slippage_pct=config.slippage_pct, commission_pct=config.commission_pct,
