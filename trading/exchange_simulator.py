@@ -333,6 +333,7 @@ class SimulatorClient(ExchangeBase):
         native_sec = self.history_interval_ms / 1000.0
 
         with self.lock:
+            advanced = False
             for symbol in self.symbols:
                 last_update = self._last_price_update_ts.get(symbol, 0.0)
                 if (now_wall - last_update) < native_sec:
@@ -363,8 +364,12 @@ class SimulatorClient(ExchangeBase):
                     "volume": random.uniform(10, 1_000),
                 })
                 self._last_price_update_ts[symbol] = now_wall
+                advanced = True
 
-            self.current_time += interval_ms
+            # The simulation clock represents completed native candles.
+            # Do not advance it on frequent polling calls that append no data.
+            if advanced:
+                self.current_time += interval_ms
             self._match_orders()
 
     def force_update_prices(self, interval_ms: Optional[int] = None) -> None:
