@@ -444,7 +444,7 @@ class SimulatorClient(ExchangeBase):
         if self.balances.get(quote, 0.0) >= total:
             self.balances[quote] -= total
             self.balances[base]  += qty
-            self._fill_order(order, price, qty)
+            self._fill_order(order, price, qty, fee)
         else:
             order["status"] = "canceled"
 
@@ -458,14 +458,18 @@ class SimulatorClient(ExchangeBase):
         if self.balances.get(base, 0.0) >= qty:
             self.balances[base]  -= qty
             self.balances[quote] += net
-            self._fill_order(order, price, qty)
+            self._fill_order(order, price, qty, fee)
         else:
             order["status"] = "canceled"
 
-    def _fill_order(self, order: Dict, price: float, qty: float) -> None:
+    def _fill_order(self, order: Dict, price: float, qty: float, fee: float = 0.0) -> None:
         order["status"]         = "filled"
         order["executed_price"] = price
         order["executed_qty"]   = qty
+        order["fee"]            = {
+            "cost": float(fee),
+            "currency": self._get_quote_asset(order["symbol"]),
+        }
         order["update_time"]    = self.current_time
 
     # ──────────────────────────────────────────────────────────────────
