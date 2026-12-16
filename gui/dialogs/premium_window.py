@@ -970,9 +970,7 @@ class PremiumWindow(BaseDialog):
             ok, error_msg = verify_usdt_transaction(
                 tx_hash=tx_hash,
                 months=months,
-                fetch_func=lambda url, params, headers: self.tron_client._request(
-                    url, params=params, headers=headers
-                ),
+                fetch_func=lambda _url, _params, _headers: self.tron_client.get_transaction(tx_hash),
                 device_id=device_id,
             )
             if not ok:
