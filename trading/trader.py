@@ -380,6 +380,10 @@ class TradingBot:
 
     def _run_loop(self) -> None:
         while self.running and not self._stop_event.is_set():
+            if self.recovery_required:
+                logger.critical("Trading loop halted: unresolved persisted execution state.")
+                self.running = False
+                break
             try:
                 # شبیه‌ساز را جلو ببر (time-aware)
                 if hasattr(self.exchange, "update_prices"):
@@ -548,25 +552,13 @@ class TradingBot:
             logger.error("Failed to close position for %s: %s", symbol, e)
             return
 
-        exit_price = float(order.get("executed_price") or pos["entry_price"])
-
-        # v3.3: کارمزد هر دو طرف معامله
-        entry_fee  = pos["entry_price"] * qty * fee_rate
-        exit_fee   = exit_price         * qty * fee_rate
-        gross_pnl  = (
-            (exit_price - pos["entry_price"]) * qty
-            if pos["side"] == "long"
-            else (pos["entry_price"] - exit_price) * qty
-        )
-        net_pnl = gross_pnl - entry_fee - exit_fee
-        pnl_pct = (
-            (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
-            if pos["side"] == "long"
-            else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
-        )
-
         executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
-        if executed_qty <= 0 or executed_qty > float(qty) * 1.000001:
+        exit_price = float(order.get("executed_price") or 0.0)
+        if (
+            executed_qty <= 0
+            or exit_price <= 0
+            or executed_qty > float(qty) * 1.000001
+        ):
             self.recovery_required = True
             with self.lock:
                 pos["close_order_uncertain"] = {
@@ -582,9 +574,32 @@ class TradingBot:
                 symbol, order.get("order_id"),
             )
             return
+
         qty = executed_qty
-        if executed_qty + 1e-12 < float(pos["quantity"]):
+        # Calculate realized PnL only from the quantity the exchange confirms.
+        entry_fee = float(pos["entry_price"]) * qty * fee_rate
+        exit_fee = exit_price * qty * fee_rate
+        gross_pnl = (
+            (exit_price - pos["entry_price"]) * qty
+            if pos["side"] == "long"
+            else (pos["entry_price"] - exit_price) * qty
+        )
+        net_pnl = gross_pnl - entry_fee - exit_fee
+        pnl_pct = (
+            (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
+            if pos["side"] == "long"
+            else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
+        )
+        fully_closed = executed_qty + 1e-12 >= float(pos["quantity"])
+        if not fully_closed:
             pos["quantity"] = float(pos["quantity"]) - executed_qty
+            pos["close_order_uncertain"] = {
+                "order_id": order.get("order_id"),
+                "status": order.get("status"),
+                "requested_qty": float(qty),
+                "executed_qty": executed_qty,
+            }
+            self.recovery_required = True
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
@@ -625,8 +640,9 @@ class TradingBot:
             self.trade_log_file,
         )
 
-        # AI: ثبت خروج
-        if self.learning_enabled and self.learner:
+        # A partial close requires operator reconciliation; do not mark the
+        # entire learner trade as completed.
+        if fully_closed and self.learning_enabled and self.learner:
             trade_id = pos.get("trade_id", "")
             if trade_id:
                 try:
@@ -1078,8 +1094,35 @@ class TradingBot:
             logger.error("Order placement failed for %s: %s", symbol, e)
             return
 
-        executed_price = float(order.get("executed_price") or entry_price)
-        executed_qty   = float(order.get("executed_qty")   or qty)
+        executed_price = float(order.get("executed_price") or 0.0)
+        executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
+        if executed_price <= 0 or executed_qty <= 0 or executed_qty > qty * 1.000001:
+            self.recovery_required = True
+            self.pending_orders["entry-unknown-" + str(order.get("order_id") or uuid.uuid4())] = {
+                "symbol": symbol,
+                "status": "execution_unknown",
+                "order_id": order.get("order_id"),
+                "requested_qty": qty,
+                "executed_qty": executed_qty,
+                "executed_price": executed_price,
+            }
+            self._persist_state()
+            logger.critical(
+                "Entry result for %s is not verifiable; trading blocked pending reconciliation.",
+                symbol,
+            )
+            return
+        if executed_qty + 1e-12 < qty or str(order.get("status") or "").lower() not in ("closed", "filled"):
+            self.recovery_required = True
+            self.pending_orders["entry-partial-" + str(order.get("order_id") or uuid.uuid4())] = {
+                "symbol": symbol,
+                "status": "partial_fill_review",
+                "order_id": order.get("order_id"),
+                "requested_qty": qty,
+                "executed_qty": executed_qty,
+                "executed_price": executed_price,
+            }
+            logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
         trade_id       = str(uuid.uuid4())
 
         with self.lock:
