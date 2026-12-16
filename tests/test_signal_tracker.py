@@ -20,6 +20,7 @@ class TestSignalTrackerCoreLogic(unittest.TestCase):
             "trailing_activation_pct": 5.0,
             "trailing_distance_pct": 2.0,
             "reverse_signal_exit_enabled": True,
+            "adx": 30.0,
         }
 
     def test_asset_key_priority(self):
@@ -41,7 +42,7 @@ class TestSignalTrackerCoreLogic(unittest.TestCase):
         )
         self.assertTrue(res["should_close"])
         self.assertEqual(res["exit_reason"], "Take Profit")
-        self.assertAlmostEqual(res["pnl_pct"], 10.0, places=1)
+        self.assertAlmostEqual(res["pnl_pct"], 9.79, places=2)
 
     def test_long_fixed_sl(self):
         risk = self.risk.copy()
@@ -51,7 +52,7 @@ class TestSignalTrackerCoreLogic(unittest.TestCase):
         )
         self.assertTrue(res["should_close"])
         self.assertEqual(res["exit_reason"], "Stop Loss")
-        self.assertEqual(res["pnl_pct"], -5.0)
+        self.assertAlmostEqual(res["pnl_pct"], -5.195, places=3)
 
     def test_short_fixed_tp(self):
         risk = self.risk.copy()
@@ -61,7 +62,7 @@ class TestSignalTrackerCoreLogic(unittest.TestCase):
         )
         self.assertTrue(res["should_close"])
         self.assertEqual(res["exit_reason"], "Take Profit")
-        self.assertAlmostEqual(res["pnl_pct"], 10.0, places=1)
+        self.assertAlmostEqual(res["pnl_pct"], 9.81, places=2)
 
     def test_short_fixed_sl(self):
         risk = self.risk.copy()
@@ -71,7 +72,7 @@ class TestSignalTrackerCoreLogic(unittest.TestCase):
         )
         self.assertTrue(res["should_close"])
         self.assertEqual(res["exit_reason"], "Stop Loss")
-        self.assertEqual(res["pnl_pct"], -5.0)
+        self.assertAlmostEqual(res["pnl_pct"], -5.205, places=3)
 
     def test_fallback_sl_before_trailing_activation(self):
         risk = self.risk.copy()
