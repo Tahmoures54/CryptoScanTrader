@@ -540,6 +540,10 @@ class SimulatorClient(ExchangeBase):
         with self.lock:
             return dict(self.balances)
 
+    def get_total_balances(self) -> Dict[str, float]:
+        """Simulator balances are fully settled; return a consistent snapshot."""
+        return self.get_balances()
+
     def get_balance(self, asset: str) -> float:
         return float(self.balances.get(asset.upper(), 0.0))
 
