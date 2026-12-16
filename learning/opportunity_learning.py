@@ -1,8 +1,9 @@
 """Opportunity-first ML dataset and shadow model.
 
-Only paper trades, observed signals (including unexecuted/missed signals), and
-explicit backtest samples are eligible for training. Live exchange trade logs are
-never read by this module. Predictions are informational/shadow-only.
+Only paper trades, observed signals (including unexecuted/missed signals), vetted
+backtest samples, and explicitly verified closed exchange trades are eligible for
+training. Real fills enter through a strict import API; live order execution is not
+connected to this module. Predictions are informational/shadow-only.
 """
 from __future__ import annotations
 
@@ -89,7 +90,7 @@ class OpportunityLearning:
     TAKE_PROFIT_PCT = 7.0
     HORIZON_MINUTES = 24 * 60
     ROUND_TRIP_COST_PCT = 0.30  # 0.20% fees + 0.10% slippage, conservative estimate
-    MODEL_VERSION = "opportunity-logreg-v1"
+    MODEL_VERSION = "opportunity-logreg-v2"
 
     def __init__(self, db_path: str | Path | None = None, model_path: str | Path | None = None):
         root = Path(db_path).parent if db_path else DEFAULT_DIR
@@ -136,6 +137,26 @@ class OpportunityLearning:
                     label_at TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS real_trade_labels (
+                    exchange TEXT NOT NULL,
+                    exchange_trade_id TEXT NOT NULL,
+                    opportunity_id TEXT UNIQUE,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL CHECK(side IN ('long','short')),
+                    entry_time TEXT NOT NULL,
+                    exit_time TEXT NOT NULL,
+                    entry_price REAL NOT NULL CHECK(entry_price > 0),
+                    exit_price REAL NOT NULL CHECK(exit_price > 0),
+                    net_return_pct REAL NOT NULL,
+                    outcome TEXT NOT NULL CHECK(outcome IN ('win','loss','breakeven')),
+                    features_json TEXT NOT NULL,
+                    verified INTEGER NOT NULL CHECK(verified = 1),
+                    imported_at TEXT NOT NULL,
+                    PRIMARY KEY(exchange, exchange_trade_id)
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_real_labels_exit ON real_trade_labels(exit_time)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_status_symbol ON opportunities(status, symbol)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_observed ON opportunities(observed_at)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_opp_source_outcome ON opportunities(source, outcome)")
@@ -351,6 +372,94 @@ class OpportunityLearning:
             conn.commit()
         return result
 
+    def sync_real_trades(self, trades: list[dict[str, Any]]) -> dict[str, int]:
+        """Import exchange-verified, closed fills with explicitly net PnL.
+
+        This is an ingestion boundary, not an exchange client. The caller-supplied
+        exchange_verified flag is a trust assertion, not cryptographic proof; only
+        trusted code that has reconciled the aggregate round trip against exchange
+        order/trade history should call this method. Net returns must include fees.
+        Duplicate exchange trade records are ignored idempotently.
+        """
+        result = {"imported": 0, "duplicates": 0, "rejected": 0}
+        with self._connect() as conn:
+            for trade in trades or []:
+                if not isinstance(trade, dict):
+                    result["rejected"] += 1
+                    continue
+                exchange = str(trade.get("exchange") or "").strip().lower()
+                trade_id = str(trade.get("exchange_trade_id") or trade.get("trade_id") or "").strip()
+                symbol = str(trade.get("symbol") or "").strip().upper()
+                side = str(trade.get("side") or "").strip().lower()
+                status = str(trade.get("status") or "").strip().lower()
+                entry = _float(trade.get("entry_price"))
+                exit_price = _float(trade.get("exit_price"))
+                net = _float(trade.get("net_return_pct"))
+                try:
+                    if not trade.get("entry_time") or not trade.get("exit_time"):
+                        raise ValueError("Missing fill timestamps")
+                    entry_time = datetime.fromisoformat(
+                        str(trade["entry_time"]).replace("Z", "+00:00")
+                    ).replace(tzinfo=None)
+                    exit_time = datetime.fromisoformat(
+                        str(trade["exit_time"]).replace("Z", "+00:00")
+                    ).replace(tzinfo=None)
+                except (TypeError, ValueError):
+                    result["rejected"] += 1
+                    continue
+                verified = trade.get("exchange_verified") is True
+                net_confirmed = trade.get("pnl_is_net") is True
+                if (exchange != "binance" or not trade_id or not symbol or side not in ("long", "short")
+                        or status != "closed" or not verified or not net_confirmed
+                        or entry is None or entry <= 0 or exit_price is None or exit_price <= 0
+                        or net is None or exit_time < entry_time):
+                    result["rejected"] += 1
+                    continue
+                indicators = trade.get("entry_indicators") or {}
+                if isinstance(indicators, str):
+                    try:
+                        indicators = json.loads(indicators)
+                    except ValueError:
+                        indicators = {}
+                if not isinstance(indicators, dict):
+                    indicators = {}
+                opportunity_id = str(trade.get("opportunity_id") or "").strip() or None
+                if opportunity_id:
+                    linked = conn.execute(
+                        "SELECT features_json FROM opportunities WHERE opportunity_id=?", (opportunity_id,)
+                    ).fetchone()
+                    if not linked:
+                        result["rejected"] += 1
+                        continue
+                    # Preserve the exact point-in-time scanner snapshot for a linked trade.
+                    try:
+                        indicators = json.loads(linked["features_json"])
+                    except (TypeError, ValueError):
+                        result["rejected"] += 1
+                        continue
+                feature_snapshot = _features(indicators, side)
+                if sum(value is not None for key, value in feature_snapshot.items() if key != "is_short") < 3:
+                    result["rejected"] += 1
+                    continue
+                outcome = "win" if net > 0.25 else "loss" if net < -0.25 else "breakeven"
+                cursor = conn.execute(
+                    "INSERT OR IGNORE INTO real_trade_labels "
+                    "(exchange,exchange_trade_id,opportunity_id,symbol,side,entry_time,exit_time,"
+                    "entry_price,exit_price,net_return_pct,outcome,features_json,verified,imported_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+                    (exchange,trade_id,opportunity_id,symbol,side,
+                     entry_time.isoformat(timespec="seconds"),exit_time.isoformat(timespec="seconds"),
+                     entry,exit_price,round(net,5),outcome,
+                     json.dumps(feature_snapshot,allow_nan=False),
+                     datetime.now().isoformat(timespec="seconds")),
+                )
+                if cursor.rowcount:
+                    result["imported"] += 1
+                else:
+                    result["duplicates"] += 1
+            conn.commit()
+        return result
+
     def mark_execution_decisions(self, decisions: dict[str, str]) -> int:
         """Attach the paper engine's reason when a signal did not become a paper position."""
         updated = 0
@@ -411,33 +520,57 @@ class OpportunityLearning:
                 SUM(CASE WHEN outcome='loss' THEN 1 ELSE 0 END) AS losses
                 FROM opportunities
             """).fetchone()
+            real = conn.execute("""
+                SELECT COUNT(*) AS total,
+                SUM(CASE WHEN outcome='win' THEN 1 ELSE 0 END) AS wins,
+                SUM(CASE WHEN outcome='loss' THEN 1 ELSE 0 END) AS losses
+                FROM real_trade_labels
+            """).fetchone()
         data = {key: int(row[key] or 0) for key in row.keys()}
+        data["real_trades"] = int(real["total"] or 0)
+        data["total"] += data["real_trades"]
+        data["labeled"] += data["real_trades"]
+        data["wins"] += int(real["wins"] or 0)
+        data["losses"] += int(real["losses"] or 0)
         data["training_samples"] = data["wins"] + data["losses"]
         model = self._model_payload() or {}
         data["last_trained_at"] = model.get("trained_at")
         data["holdout_accuracy"] = model.get("holdout_accuracy")
         data["majority_baseline_accuracy"] = model.get("majority_baseline_accuracy")
         data["beats_baseline"] = model.get("beats_baseline")
+        data["source_metrics"] = model.get("source_metrics", {})
+        data["training_source_counts"] = model.get("training_source_counts", {})
         return data
 
     def get_recent_opportunities(self, limit: int = 20) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
-                "mfe_pct,mae_pct,execution_status,execution_reason,source,shadow_probability "
+                "SELECT opportunity_id,symbol,side,signal,observed_at,entry_price,status,outcome,net_return_pct,exit_reason,"
+                "mfe_pct,mae_pct,execution_status,execution_reason,source,shadow_probability,paper_trade_id "
                 "FROM opportunities ORDER BY observed_at DESC LIMIT ?",
                 (max(1,min(int(limit),100)),),
             ).fetchall()
         return [dict(row) for row in rows]
 
     def _training_rows(self):
-        # The schema's source CHECK is a second guard: no 'real' or unknown source can enter.
+        # If a verified live fill is mapped to a scanner opportunity, train on the
+        # exchange result only; do not count the same opportunity twice.
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT observed_at,features_json,outcome FROM opportunities "
-                "WHERE status='closed' AND outcome IN ('win','loss') "
-                "AND source IN ('signal','paper','backtest') ORDER BY observed_at ASC"
-            ).fetchall()
+            rows = conn.execute("""
+                SELECT o.observed_at, o.features_json, o.outcome, o.source
+                FROM opportunities o
+                WHERE o.status='closed' AND o.outcome IN ('win','loss')
+                  AND o.source IN ('signal','paper','backtest')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM real_trade_labels r
+                    WHERE r.opportunity_id=o.opportunity_id
+                  )
+                UNION ALL
+                SELECT r.entry_time AS observed_at, r.features_json, r.outcome, 'real' AS source
+                FROM real_trade_labels r
+                WHERE r.outcome IN ('win','loss')
+                ORDER BY observed_at ASC
+            """).fetchall()
         return rows
 
     def train(self) -> dict[str, Any]:
@@ -451,8 +584,7 @@ class OpportunityLearning:
             return {"trained": False, "reason": "holdout_set_empty", "samples": total}
 
         def matrix(items):
-            x = []
-            y = []
+            x, y, sources = [], [], []
             for item in items:
                 try:
                     features = json.loads(item["features_json"])
@@ -460,10 +592,11 @@ class OpportunityLearning:
                     continue
                 x.append([_float(features.get(name)) for name in FEATURES])
                 y.append(1.0 if item["outcome"] == "win" else 0.0)
-            return x, np.asarray(y, dtype=float)
+                sources.append(str(item["source"]))
+            return x, np.asarray(y, dtype=float), np.asarray(sources, dtype=object)
 
-        train_x, train_y = matrix(train_rows)
-        test_x, test_y = matrix(test_rows)
+        train_x, train_y, train_sources = matrix(train_rows)
+        test_x, test_y, test_sources = matrix(test_rows)
         if len(train_y) < 30 or len(test_y) < 5 or len(set(train_y.tolist())) < 2 or len(set(test_y.tolist())) < 2:
             return {"trained": False, "reason": "insufficient_class_balance", "samples": total}
         x_train = np.asarray(train_x, dtype=float)
@@ -482,18 +615,35 @@ class OpportunityLearning:
         weights = np.zeros(x_train.shape[1], dtype=float)
         bias = 0.0
         learning_rate = 0.08
+        # Reduce domination by whichever data source happens to have the most rows.
+        source_counts = {source: int(np.sum(train_sources == source)) for source in set(train_sources)}
+        sample_weights = np.asarray(
+            [1.0 / math.sqrt(source_counts[source]) for source in train_sources], dtype=float
+        )
+        sample_weights /= float(np.mean(sample_weights))
         for _ in range(600):
             logits = np.clip(x_train @ weights + bias, -30, 30)
             probs = 1.0 / (1.0 + np.exp(-logits))
-            error = probs - train_y
-            weights -= learning_rate * ((x_train.T @ error) / len(train_y) + 0.01 * weights)
-            bias -= learning_rate * float(np.mean(error))
+            error = (probs - train_y) * sample_weights
+            weights -= learning_rate * ((x_train.T @ error) / np.sum(sample_weights) + 0.01 * weights)
+            bias -= learning_rate * float(np.sum(error) / np.sum(sample_weights))
 
         test_probs = 1.0 / (1.0 + np.exp(-np.clip(x_test @ weights + bias, -30, 30)))
         predictions = (test_probs >= 0.5).astype(float)
         accuracy = float(np.mean(predictions == test_y))
         precision = float(np.sum((predictions == 1) & (test_y == 1)) / max(1, np.sum(predictions == 1)))
         baseline = float(max(np.mean(test_y), 1.0 - np.mean(test_y)))
+        source_metrics = {}
+        for source in sorted(set(test_sources)):
+            mask = test_sources == source
+            source_y, source_pred = test_y[mask], predictions[mask]
+            source_metrics[source] = {
+                "samples": int(len(source_y)),
+                "accuracy": round(float(np.mean(source_pred == source_y)), 4),
+                "precision": round(float(np.sum((source_pred == 1) & (source_y == 1))
+                                        / max(1, np.sum(source_pred == 1))), 4),
+                "majority_baseline_accuracy": round(float(max(np.mean(source_y), 1.0 - np.mean(source_y))), 4),
+            }
         report = {
             "version": self.MODEL_VERSION,
             "trained_at": datetime.now().isoformat(timespec="seconds"),
@@ -504,6 +654,8 @@ class OpportunityLearning:
             "holdout_precision": round(precision, 4),
             "majority_baseline_accuracy": round(baseline, 4),
             "beats_baseline": bool(accuracy > baseline),
+            "source_metrics": source_metrics,
+            "training_source_counts": source_counts,
             "features": list(FEATURES),
             "means": means.tolist(),
             "scales": scales.tolist(),
@@ -517,7 +669,8 @@ class OpportunityLearning:
         temp.replace(self.model_path)
         return {"trained": True, **{k: report[k] for k in (
             "samples","train_samples","holdout_samples","holdout_accuracy",
-            "holdout_precision","majority_baseline_accuracy","beats_baseline","trained_at"
+            "holdout_precision","majority_baseline_accuracy","beats_baseline","source_metrics",
+            "training_source_counts","trained_at"
         )}}
 
     def predict_latest(self, limit: int = 20) -> list[dict[str, Any]]:
