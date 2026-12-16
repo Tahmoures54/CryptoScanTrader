@@ -160,7 +160,7 @@ def test_real_exchange_bot_does_not_write_trade_outcomes_to_learner():
 
 def test_paper_rejection_reason_is_attached_to_unexecuted_signal(tmp_path):
     service = OpportunityLearning(tmp_path / "opportunities.sqlite3")
-    service.observe_market([_row()], observed_at=datetime(2026, 1, 1, 10, 0))
+    service.observe_market([_row()], observed_at=datetime.now())
     updated = service.mark_execution_decisions({"BTC": "below_minimum_volume"})
     assert updated == 1
     item = service.get_recent_opportunities(1)[0]
