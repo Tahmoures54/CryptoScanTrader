@@ -163,3 +163,20 @@ def test_binance_oco_refuses_production_mode():
 
     with pytest.raises(RuntimeError, match="explicitly enabled Testnet"):
         client.place_protective_oco("BTC/USDT", 0.01, 62000, 70000)
+
+
+def test_balance_snapshot_exposes_free_used_and_total_without_dropping_locked_assets():
+    exchange = SimpleNamespace(fetch_balance=Mock(return_value={
+        "free": {"BTC": 0.005, "USDT": 100.0},
+        "used": {"BTC": 0.015, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 100.0},
+    }))
+    client = _client(exchange)
+    client._call = lambda fn, *args, **kwargs: fn(*args, **kwargs)
+
+    snapshot = client.get_balance_snapshot()
+
+    assert snapshot["free"]["BTC"] == pytest.approx(0.005)
+    assert snapshot["used"]["BTC"] == pytest.approx(0.015)
+    assert snapshot["total"]["BTC"] == pytest.approx(0.02)
+    assert client.get_balances()["BTC"] == pytest.approx(0.005)
