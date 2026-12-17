@@ -293,14 +293,14 @@ class TestUserStatus:
         with patch("core.user_status.load_user_status", return_value=status):
             assert _us.can_refresh() is True
 
-    def test_can_refresh_premium_active(self):
+    def test_cannot_refresh_from_forged_local_premium_fields(self):
         status = {
             "trial_active": False, "plan": "3months",
             "plan_expiry": self._days_ahead(10),
             "refresh_count": 0, "last_refresh_date": self._today(),
         }
         with patch("core.user_status.load_user_status", return_value=status):
-            assert _us.can_refresh() is True
+            assert _us.can_refresh() is False
 
     def test_cannot_refresh_premium_expired(self):
         status = {
@@ -348,16 +348,16 @@ class TestUserStatus:
             result = _us.consume_refresh()
         assert result is False
 
-    def test_is_premium_active_true(self):
+    def test_is_premium_active_rejects_local_plan_field(self):
         status = {"plan": "3months", "plan_expiry": self._days_ahead(30)}
-        assert _us.is_premium_active(status=status) is True
+        assert _us.is_premium_active(status=status) is False
 
     def test_is_premium_active_free(self):
         assert _us.is_premium_active(status={"plan": "free"}) is False
 
-    def test_has_bot_access_via_premium(self):
+    def test_has_bot_access_rejects_local_premium_field(self):
         status = {"plan": "3months", "plan_expiry": self._days_ahead(10), "bot_trial_active": False}
-        assert _us.has_bot_access(status=status) is True
+        assert _us.has_bot_access(status=status) is False
 
     def test_has_bot_access_via_trial(self):
         status = {"plan": "free", "bot_trial_active": True}
