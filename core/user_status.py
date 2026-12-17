@@ -354,7 +354,20 @@ def save_user_status(
         existing = _read_raw(did)
         if existing and existing.get("device_id") != did:
             raise StatusIntegrityError("Existing user status belongs to another device.")
-        st = _normalize(status, did)
+        # Preserve the local replay ledger when callers save an older in-memory
+        # snapshot; otherwise an unrelated settings update could erase used hashes.
+        incoming = dict(status)
+        old_hashes = existing.get("used_tx_hashes", []) if isinstance(existing, dict) else []
+        new_hashes = incoming.get("used_tx_hashes", [])
+        if not isinstance(old_hashes, list):
+            old_hashes = []
+        if not isinstance(new_hashes, list):
+            new_hashes = []
+        merged = {str(item).lower() for item in old_hashes}
+        incoming["used_tx_hashes"] = list(old_hashes) + [
+            item for item in new_hashes if str(item).lower() not in merged
+        ]
+        st = _normalize(incoming, did)
         st["last_system_time"] = time.time()
         _write_raw(st, did)
 
