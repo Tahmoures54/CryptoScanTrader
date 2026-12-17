@@ -628,3 +628,28 @@ def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tm
     assert position["protective_oco"]["status"] == "EXECUTING"
     assert report["automatic_clear"] is False
     assert bot.recovery_required is True
+
+
+def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.side_effect = TimeoutError("close response lost")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+
+    bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.recovery_required is True
+    assert bot.positions["BTC/USDT"]["protection_status"] == "close_submission_unknown"
+    assert "protection_order_list_id" not in bot.positions["BTC/USDT"]
+    assert any(item["status"] == "submission_unknown" for item in bot.pending_orders.values())
