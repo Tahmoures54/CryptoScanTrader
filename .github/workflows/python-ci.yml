@@ -37,6 +37,7 @@ jobs:
           tests/test_confidence.py
           tests/test_safety_guards.py
           tests/test_exchange_safety.py
+          tests/test_deferred_simulator_and_actual_fees.py
           tests/test_binance_*.py
 
   full-suite:
