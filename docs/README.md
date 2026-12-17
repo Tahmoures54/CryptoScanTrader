@@ -1,5 +1,7 @@
 # Documentation
 
+> Last reviewed: 2026-12-17. Verify implementation and external integration status before treating any operational procedure as current.
+
 This directory contains the maintained technical and operator documentation for CryptoScanTrader.
 
 ## Start here
