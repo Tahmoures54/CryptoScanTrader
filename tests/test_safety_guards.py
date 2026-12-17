@@ -254,7 +254,11 @@ def test_recovery_report_does_not_infer_position_ownership_from_balance(tmp_path
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
-    bot.exchange.get_balances.return_value = {"BTC": 0.1}
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.1},
+        "used": {},
+        "total": {"BTC": 0.1},
+    }
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.return_value = []
 
