@@ -415,6 +415,12 @@ class TradingBot:
             list_id = result.get("order_list_id")
             if not list_id:
                 raise RuntimeError("Binance did not confirm an OCO order-list ID.")
+            list_status = str(result.get("status") or "").upper()
+            if list_status != "EXECUTING":
+                raise RuntimeError(
+                    "Binance OCO was not confirmed active "
+                    f"(reported status: {list_status or 'UNKNOWN'}); reconciliation required."
+                )
         except Exception as exc:
             self.pending_orders[intent_key]["status"] = "protection_submission_unknown"
             self.pending_orders[intent_key]["error"] = str(exc)[:500]
