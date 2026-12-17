@@ -13,22 +13,15 @@ Changes:
 from __future__ import annotations
 
 import logging
-import re
-import threading
 from typing import Dict, List, Optional, Tuple
 import tkinter as tk
 from tkinter import ttk
 
-from api.api_tronscan import TronscanClient
 from core.config import (WALLET_ADDRESS, DAILY_FREE_REFRESH_LIMIT, PLAN_PRICE_MAP, AMOUNT_TOLERANCE)
 from core.user_status import (
-    verify_usdt_transaction,
-    load_user_status,
     get_status_summary,
 )
 from gui.dialogs.base_dialog import BaseDialog
-from gui.dialogs.components import safe_clipboard_paste
-from gui.gui_helpers import ToolTip
 from gui.ui_theme import Theme
 
 logger = logging.getLogger(__name__)
@@ -791,25 +784,6 @@ class PremiumWindow(BaseDialog):
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=600, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
-
-    def _paste_tx(self) -> None:
-        text = safe_clipboard_paste(self._win)
-        if text:
-            self._tx_entry.delete(0, tk.END)
-            self._tx_entry.insert(0, text.strip())
-            self._on_tx_change()
-
-    def _on_tx_change(self, _=None) -> None:
-        tx = self._tx_entry.get().strip()
-        if len(tx) > 16:
-            preview = f"{tx[:12]}...{tx[-8:]}"
-            length  = len(tx)
-            self._tx_preview_lbl.config(
-                text=f"Hash: {preview}  ({length} chars)",
-                fg=T.SUCCESS_DARK if length >= 64 else T.WARNING_DARK,
-            )
-        else:
-            self._tx_preview_lbl.config(text="")
 
     def _update_price(self) -> None:
         months, price = _PLAN_MAP.get(self._plan_var.get(), (0, 0.0))
