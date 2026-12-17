@@ -704,3 +704,30 @@ def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
     assert active_report["positions"][0]["protective_oco"]["active"] is True
     assert active_report["automatic_clear"] is False
     assert restored.recovery_required is True
+
+
+def test_binance_entry_does_not_mark_inactive_oco_as_protected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.place_protective_oco.return_value = {
+        "order_list_id": "98765",
+        "client_order_id": "cs-oco-test",
+        "status": "ALL_DONE",
+    }
+    position = {
+        "quantity": 0.02,
+        "stop_loss": 62000.0,
+        "take_profit": 70000.0,
+    }
+
+    with pytest.raises(RuntimeError, match="not confirmed active"):
+        bot._install_exchange_protection("BTC/USDT", position)
+
+    assert bot.recovery_required is True
+    assert position["protection_status"] == "unknown"
+    assert position["protection_order_list_id"] not in position
+    assert any(
+        item["status"] == "protection_submission_unknown"
+        for item in bot.pending_orders.values()
+    )
