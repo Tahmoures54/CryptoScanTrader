@@ -15,6 +15,7 @@ from trading.trader import TradingBot
 def _bot(tmp_path):
     bot = object.__new__(TradingBot)
     bot.lock = threading.RLock()
+    bot._order_submission_lock = threading.RLock()
     bot.state_file = Path(tmp_path) / "trading_state.json"
     bot.positions = {}
     bot.pending_orders = {}
