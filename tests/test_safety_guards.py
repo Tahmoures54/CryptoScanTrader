@@ -1104,3 +1104,38 @@ def test_stream_disconnect_recovery_requirement_survives_restart(tmp_path):
     assert restored.binance_user_stream_state["connected"] is False
     assert restored.binance_user_stream_state["needs_rest_reconciliation"] is True
     assert restored.recovery_required is True
+
+
+def test_recovery_flags_stream_rest_order_state_disagreement(tmp_path):
+    bot, _ = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+    ])
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "orders": {
+            "BTCUSDT:1": {
+                "status": "FILLED",
+                "cumulative_filled_qty": "0.02",
+                "conflict": False,
+            }
+        },
+        "order_lists": {
+            "BTCUSDT:987": {
+                "status": "ALL_DONE",
+                "conflict": False,
+            }
+        },
+        "seen_event_ids": [],
+        "needs_rest_reconciliation": True,
+    }
+
+    report = bot.inspect_recovery()
+    protection = report["positions"][0]["protective_oco"]
+
+    assert report["complete"] is False
+    assert protection["active"] is False
+    assert protection["execution_state"] == "stream_rest_status_mismatch"
+    assert len(protection["stream_event_mismatches"]) == 2
+    assert any("stream and REST order states disagree" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
