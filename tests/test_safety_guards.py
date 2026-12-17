@@ -1270,3 +1270,32 @@ def test_direct_exchange_initialization_rejects_missing_testnet_credentials():
     bot.config = BotConfig(exchange="binance", testnet=True, api_key="", api_secret="")
     with pytest.raises(RuntimeError, match="Both Binance API key and API secret are required"):
         bot._init_exchange()
+
+
+def test_user_stream_event_cannot_resurrect_authenticated_connection_after_disconnect(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.binance_user_stream_state = {
+        "connected": False,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "needs_rest_reconciliation": True,
+    }
+    bot.positions = {}
+    bot.pending_orders = {}
+    bot.recovery_required = True
+
+    result = bot.handle_binance_user_stream_event({
+        "event": {
+            "e": "outboundAccountPosition",
+            "E": 1700000000100,
+            "u": 1700000000100,
+            "B": [],
+        }
+    })
+
+    assert result["accepted"] is True
+    assert bot.binance_user_stream_state["connected"] is False
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert bot.recovery_required is True
