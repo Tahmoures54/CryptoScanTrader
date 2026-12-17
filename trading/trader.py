@@ -577,11 +577,18 @@ class TradingBot:
 
         errors: List[str] = []
         balances: Dict[str, float] = {}
+        balance_snapshot: Dict[str, Dict[str, float]] = {}
         open_orders: List[Dict[str, Any]] = []
         history: List[Dict[str, Any]] = []
 
         try:
-            balances = self.exchange.get_balances()
+            snapshot_reader = getattr(self.exchange, "get_balance_snapshot", None)
+            if callable(snapshot_reader):
+                balance_snapshot = snapshot_reader()
+                balances = balance_snapshot.get("free", {}) or {}
+            else:
+                balances = self.exchange.get_balances()
+                balance_snapshot = {"free": balances, "used": {}, "total": balances}
         except Exception as exc:
             errors.append(f"Balance query failed: {str(exc)[:200]}")
 
@@ -682,14 +689,52 @@ class TradingBot:
         quote = str(getattr(self.config, "quote_currency", "USDT")).upper()
         for symbol, position in self.positions.items():
             base = str(symbol).split("/", 1)[0].split(":", 1)[0].upper()
+            protection_id = str(position.get("protection_order_list_id") or "")
+            protection_report: Dict[str, Any] = {
+                "expected_order_list_id": protection_id or None,
+                "status": "not_recorded" if not protection_id else "unverified",
+                "verified": False,
+            }
+            if protection_id:
+                status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                if not callable(status_reader):
+                    protection_report["status"] = "status_api_unsupported"
+                    errors.append(f"Protective OCO status query unsupported for {symbol}")
+                else:
+                    try:
+                        raw_status = status_reader(symbol, protection_id)
+                        returned_id = str(raw_status.get("orderListId") or "")
+                        list_status = str(
+                            raw_status.get("listOrderStatus")
+                            or raw_status.get("listStatusType")
+                            or "UNKNOWN"
+                        )
+                        protection_report.update({
+                            "returned_order_list_id": returned_id or None,
+                            "status": list_status,
+                            "verified": returned_id == protection_id,
+                            "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
+                        })
+                        if returned_id != protection_id:
+                            errors.append(f"Protective OCO ID mismatch for {symbol}")
+                    except Exception as exc:
+                        protection_report["status"] = "query_failed"
+                        protection_report["error"] = str(exc)[:200]
+                        errors.append(
+                            f"Protective OCO status query failed for {symbol}: {str(exc)[:200]}"
+                        )
             position_report.append({
                 "symbol": symbol,
                 "local_quantity": position.get("quantity"),
-                "exchange_free_base_balance": balances.get(base),
+                "exchange_free_base_balance": balance_snapshot.get("free", {}).get(base),
+                "exchange_locked_base_balance": balance_snapshot.get("used", {}).get(base),
+                "exchange_total_base_balance": balance_snapshot.get("total", {}).get(base),
                 "base_asset": base,
+                "protective_oco": protection_report,
                 "balance_is_attributable_to_bot": False,
                 "note": (
-                    "Spot balances may include manually held assets or other strategies; "
+                    "Free, locked and total Spot balances are observations only. "
+                    "They may include manually held assets or other strategies; "
                     "a balance match does not prove ownership or trade attribution."
                 ),
             })
