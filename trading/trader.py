@@ -785,16 +785,19 @@ class TradingBot:
                     self.exchange.update_prices(interval_ms)
 
                 # Circuit breaker
-                if self._check_daily_drawdown():
-                    logger.critical("🛑 Max drawdown reached. Bot halted.")
-                    break
+                daily_limit_active = self._check_daily_drawdown()
+                if daily_limit_active:
+                    logger.critical(
+                        "🛑 Entry circuit breaker active; existing positions will continue to be monitored."
+                    )
 
                 # ریست شمارنده ورودهای هر سیکل
                 self._entries_this_cycle = 0
 
                 self._check_positions()
-                self._process_pending_orders()
-                self._scan_for_signals()
+                if not getattr(self, "emergency_stop", False):
+                    self._process_pending_orders()
+                    self._scan_for_signals()
                 self._update_performance()
 
             except Exception as e:
