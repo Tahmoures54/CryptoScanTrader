@@ -230,7 +230,7 @@ def test_binance_oco_status_fetches_each_child_order_execution_state():
     result = client.get_protective_oco_status("BTC/USDT", "12345")
 
     assert [item["status"] for item in result["child_order_statuses"]] == [
-        "CLOSED", "CANCELED"
+        "FILLED", "CANCELED"
     ]
     assert [item["order_id"] for item in result["child_order_statuses"]] == [
         "101", "102"
