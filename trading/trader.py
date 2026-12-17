@@ -507,6 +507,10 @@ class TradingBot:
         logger.info("Binance OCO protection confirmed for %s (list %s).", symbol, list_id)
 
     def _init_exchange(self) -> None:
+        # Validate even direct calls that bypass the normal initialization path.
+        config_errors = validate_config(self.config)
+        if config_errors:
+            raise RuntimeError(f"Invalid bot configuration: {config_errors[0]}")
         exchange_id = (
             getattr(self.config, "exchange", "") or "simulator"
         ).strip().lower()
