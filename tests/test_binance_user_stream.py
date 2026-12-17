@@ -145,3 +145,44 @@ def test_user_stream_rejects_same_timestamp_oco_list_status_regression():
     assert stale["accepted"] is False
     assert stale["stale"] is True
     assert state["order_lists"]["BTCUSDT:987"]["status"] == "EXECUTING"
+
+
+
+def test_user_stream_terminal_conflict_remains_sticky():
+    state, _ = ingest_user_stream_event(
+        new_user_stream_state(),
+        _execution_report(X="CANCELED", x="CANCELED", z="0.0", l="0.0"),
+    )
+    state, conflict = ingest_user_stream_event(
+        state,
+        _execution_report(E=1700000000200, T=1700000000200,
+                          X="FILLED", x="TRADE", z="0.01", l="0.01", t=9002),
+    )
+    state, later = ingest_user_stream_event(
+        state,
+        _execution_report(E=1700000000300, T=1700000000300,
+                          X="NEW", x="NEW", z="0.01", l="0.0", t=9003),
+    )
+
+    assert conflict["accepted"] is True
+    assert later["accepted"] is True
+    assert state["orders"]["BTCUSDT:101"]["status"] == "CONFLICT"
+    assert state["orders"]["BTCUSDT:101"]["conflict"] is True
+
+
+def test_user_stream_oco_list_conflict_remains_sticky():
+    base = {
+        "e": "listStatus", "E": 1700000000100, "T": 1700000000100,
+        "s": "BTCUSDT", "g": 987, "c": "OCO",
+        "l": "EXEC_STARTED", "L": "ALL_DONE",
+        "O": [{"s": "BTCUSDT", "i": 101}, {"s": "BTCUSDT", "i": 102}],
+    }
+    state, _ = ingest_user_stream_event(new_user_stream_state(), {"event": base})
+    conflicting = {**base, "E": 1700000000200, "T": 1700000000200, "L": "EXECUTING"}
+    state, conflict = ingest_user_stream_event(state, {"event": conflicting})
+    later = {**base, "E": 1700000000300, "T": 1700000000300, "L": "EXEC_STARTED"}
+    state, _ = ingest_user_stream_event(state, {"event": later})
+
+    assert conflict["accepted"] is True
+    assert state["order_lists"]["BTCUSDT:987"]["status"] == "CONFLICT"
+    assert state["order_lists"]["BTCUSDT:987"]["conflict"] is True
