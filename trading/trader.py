@@ -469,6 +469,8 @@ class TradingBot:
         try:
             self.exchange.cancel_order(symbol, str(order_id))
             final_order = self.exchange.get_order_status(symbol, str(order_id))
+            if not isinstance(final_order, dict):
+                raise RuntimeError("Exchange returned a malformed final order status.")
             final_status = str(final_order.get("status") or "").strip().lower().replace(" ", "_")
             if final_status in {
                 "", "not_found", "unknown", "open", "new",
@@ -1925,8 +1927,12 @@ class TradingBot:
         qty = filled_qty
         current_price = fill_price
         # Anchor exchange-side protection to the confirmed fill, not the signal.
-        sl = calculate_stop_loss(current_price, self.config.stop_loss_percent, "long")
-        tp = calculate_take_profit(current_price, self.config.take_profit_percent, "long")
+        sl = calculate_stop_loss(
+            current_price, getattr(self.config, "stop_loss_percent", 2.0), "long"
+        )
+        tp = calculate_take_profit(
+            current_price, getattr(self.config, "take_profit_percent", 5.0), "long"
+        )
 
         trade_id = str(uuid.uuid4())
         with self.lock:
@@ -2266,8 +2272,12 @@ class TradingBot:
                 self.pending_orders[intent_key]["status"] = "partial_fill_review"
             logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
         # Recalculate stop and target from the actual exchange fill price.
-        sl = calculate_stop_loss(executed_price, self.config.stop_loss_percent, side)
-        tp = calculate_take_profit(executed_price, self.config.take_profit_percent, side)
+        sl = calculate_stop_loss(
+            executed_price, getattr(self.config, "stop_loss_percent", 2.0), side
+        )
+        tp = calculate_take_profit(
+            executed_price, getattr(self.config, "take_profit_percent", 5.0), side
+        )
         trade_id       = str(uuid.uuid4())
 
         with self.lock:
