@@ -952,6 +952,49 @@ class TradingBot:
                                 child_states_known
                                 and child_statuses == ["NEW", "NEW"]
                             )
+                            stream_state = getattr(self, "binance_user_stream_state", {}) or {}
+                            stream_symbol = normalize_market_symbol(symbol)
+                            stream_list_event = (
+                                (stream_state.get("order_lists") or {}).get(
+                                    f"{stream_symbol}:{protection_id}"
+                                )
+                            )
+                            stream_child_events = [
+                                (stream_state.get("orders") or {}).get(
+                                    f"{stream_symbol}:{child_id}"
+                                )
+                                for child_id in child_ids
+                            ]
+                            stream_event_mismatches = []
+                            if stream_list_event:
+                                stream_list_status = str(
+                                    stream_list_event.get("status") or "UNKNOWN"
+                                ).upper()
+                                if stream_list_event.get("conflict") or (
+                                    stream_list_status not in {"UNKNOWN", list_status}
+                                ):
+                                    stream_event_mismatches.append({
+                                        "kind": "order_list_status",
+                                        "stream": stream_list_status,
+                                        "rest": list_status,
+                                    })
+                            for index, stream_order in enumerate(stream_child_events):
+                                if not stream_order:
+                                    continue
+                                stream_status = str(
+                                    stream_order.get("status") or "UNKNOWN"
+                                ).upper()
+                                rest_status = child_statuses[index]
+                                if stream_order.get("conflict") or (
+                                    stream_status not in {"UNKNOWN", rest_status}
+                                ):
+                                    stream_event_mismatches.append({
+                                        "kind": "child_order_status",
+                                        "order_id": child_ids[index],
+                                        "stream": stream_status,
+                                        "rest": rest_status,
+                                    })
+                            stream_events_consistent = not stream_event_mismatches
                             active = (
                                 returned_id == protection_id
                                 and list_status == "EXECUTING"
@@ -959,9 +1002,12 @@ class TradingBot:
                                 and symbol_matches is not False
                                 and child_symbols_match
                                 and children_active
+                                and stream_events_consistent
                             )
                             execution_state = "unknown"
-                            if not child_states_known:
+                            if stream_event_mismatches:
+                                execution_state = "stream_rest_status_mismatch"
+                            elif not child_states_known:
                                 execution_state = "child_state_unknown"
                             elif sibling_live_after_fill:
                                 execution_state = "sibling_live_after_fill"
@@ -984,6 +1030,11 @@ class TradingBot:
                                 "child_orders": child_orders,
                                 "child_order_ids_valid": child_ids_valid,
                                 "child_symbols_match": child_symbols_match,
+                                "stream_order_list_event": stream_list_event,
+                                "stream_child_order_events": [
+                                    item for item in stream_child_events if item
+                                ],
+                                "stream_event_mismatches": stream_event_mismatches,
                                 "execution_state": execution_state,
                                 "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
                             })
@@ -996,6 +1047,10 @@ class TradingBot:
                             elif symbol_matches is False or not child_symbols_match:
                                 errors.append(
                                     f"Protective OCO symbol mismatch for {symbol}: exchange returned {exchange_symbol}"
+                                )
+                            elif stream_event_mismatches:
+                                errors.append(
+                                    f"Binance user-stream and REST order states disagree for {symbol}"
                                 )
                             elif sibling_live_after_fill:
                                 errors.append(
