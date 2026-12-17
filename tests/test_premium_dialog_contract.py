@@ -1,59 +1,44 @@
-"""Static contract tests for the desktop Premium purchase dialog."""
+"""Static contract tests for the local Premium checkout dialog."""
 
 import ast
 from pathlib import Path
 
 
-def _premium_dialog_tree():
-    source = (
+def _premium_source():
+    return (
         Path(__file__).resolve().parents[1]
-        / "gui"
-        / "dialogs"
-        / "premium_window.py"
+        / "gui" / "dialogs" / "premium_window.py"
     ).read_text(encoding="utf-8")
-    return ast.parse(source)
 
 
 def test_premium_dialog_is_valid_python():
-    _premium_dialog_tree()
+    ast.parse(_premium_source())
 
 
 def test_plan_prices_come_from_authoritative_config():
-    tree = _premium_dialog_tree()
+    tree = ast.parse(_premium_source())
     plan_assignment = next(
-        node
-        for node in tree.body
+        node for node in tree.body
         if isinstance(node, (ast.Assign, ast.AnnAssign))
         and any(
             isinstance(target, ast.Name) and target.id == "_PLANS"
-            for target in (
-                node.targets if isinstance(node, ast.Assign) else [node.target]
-            )
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
         )
     )
-    referenced_names = {
-        node.id for node in ast.walk(plan_assignment) if isinstance(node, ast.Name)
-    }
-    assert "PLAN_PRICE_MAP" in referenced_names
+    names = {node.id for node in ast.walk(plan_assignment) if isinstance(node, ast.Name)}
+    assert "PLAN_PRICE_MAP" in names
 
 
-def test_premium_dialog_does_not_perform_client_side_payment_activation():
-    tree = _premium_dialog_tree()
-    verifier_calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "verify_usdt_transaction"
-    ]
-    assert not verifier_calls
-    source = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "premium_window.py"
-    assert "state=\"disabled\"" in source.read_text(encoding="utf-8")
-    assert "Do not send funds" in source.read_text(encoding="utf-8")
+def test_checkout_has_hash_entry_and_enabled_verification():
+    source = _premium_source()
+    assert "self._tx_entry = ttk.Entry(parent)" in source
+    assert 'state="normal"' in source
+    assert "command=self._verify_and_activate" in source
+    assert "verify_usdt_transaction(" in source
+    assert "Do not transfer USDT" not in source
 
 
-def test_checkout_has_no_transaction_hash_entrypoint():
-    source = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "premium_window.py"
-    content = source.read_text(encoding="utf-8")
-    assert "self._tx_entry" not in content
-    assert "Premium activation unavailable" in content
+def test_dialog_discloses_local_tampering_risk():
+    source = _premium_source()
+    assert "not tamper-proof" in source
+    assert "TRC20" in source
