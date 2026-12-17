@@ -1047,9 +1047,10 @@ class TradingBot:
                     symbol,
                 )
                 return
+        requested_qty = float(qty)
         try:
             order, intent_key = self._submit_order_with_intent(
-                symbol, exchange_side, qty, "close"
+                symbol, exchange_side, requested_qty, "close"
             )
         except Exception as e:
             logger.error("Failed to close position for %s: %s", symbol, e)
@@ -1060,14 +1061,14 @@ class TradingBot:
         if (
             executed_qty <= 0
             or exit_price <= 0
-            or executed_qty > float(qty) * 1.000001
+            or executed_qty > requested_qty * 1.000001
         ):
             self.recovery_required = True
             with self.lock:
                 pos["close_order_uncertain"] = {
                     "order_id": order.get("order_id"),
                     "status": order.get("status"),
-                    "requested_qty": float(qty),
+                    "requested_qty": requested_qty,
                     "executed_qty": executed_qty,
                     "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
                 }
@@ -1108,7 +1109,6 @@ class TradingBot:
             }
             if intent_key in self.pending_orders:
                 self.pending_orders[intent_key]["status"] = "partial_close_review"
-            self.recovery_required = True
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
@@ -1117,6 +1117,47 @@ class TradingBot:
         with self.lock:
             self.total_pnl += net_pnl
             self._persist_state()
+
+        if not fully_closed:
+            status = str(order.get("status") or "").lower()
+            is_terminal_fill = status in ("closed", "filled")
+            if (
+                str(getattr(self.config, "exchange", "")).lower() == "binance"
+                and is_terminal_fill
+            ):
+                # The old OCO was canceled before the market close. Re-protect
+                # only the confirmed residual after the close order is terminal.
+                try:
+                    self._install_exchange_protection(symbol, pos)
+                    self.recovery_required = True
+                    self._persist_state()
+                    logger.critical(
+                        "Partial close for %s: residual %.12g is protected by a new OCO; "
+                        "trading remains locked for operator reconciliation.",
+                        symbol, float(pos["quantity"]),
+                    )
+                except Exception as exc:
+                    self.recovery_required = True
+                    pos["protection_status"] = "residual_protection_failed"
+                    pos["protection_error"] = str(exc)[:300]
+                    self._persist_state()
+                    logger.critical(
+                        "Partial close for %s left residual exposure without confirmed OCO protection: %s",
+                        symbol, exc,
+                    )
+            else:
+                self.recovery_required = True
+                pos["protection_status"] = (
+                    "residual_unprotected_close_nonterminal"
+                    if str(getattr(self.config, "exchange", "")).lower() == "binance"
+                    else "partial_close_requires_reconciliation"
+                )
+                self._persist_state()
+                logger.critical(
+                    "Partial close for %s is not a confirmed terminal fill; residual exposure "
+                    "remains locked for manual reconciliation.",
+                    symbol,
+                )
 
         icon = "✅" if net_pnl > 0 else "❌"
         logger.info(
