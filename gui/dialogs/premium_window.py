@@ -849,7 +849,7 @@ class PremiumWindow(BaseDialog):
             if ok:
                 messagebox.showinfo("Premium activated", message, parent=self._win)
                 self._tx_entry.delete(0, "end")
-                self.destroy()
+                self.close()
             else:
                 messagebox.showwarning("Payment not activated", message, parent=self._win)
         except Exception as exc:
