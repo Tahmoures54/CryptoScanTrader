@@ -125,6 +125,8 @@ class TradingBot:
         self._stop_event  = threading.Event()
         self.thread: Optional[threading.Thread] = None
         self.lock         = threading.RLock()
+        # Serializes entry/exit submissions with the emergency-stop transition.
+        self._order_submission_lock = threading.RLock()
 
         # State
         self.positions:     Dict[str, Dict] = {}
@@ -288,6 +290,15 @@ class TradingBot:
             )
 
     def _submit_order_with_intent(
+        self, symbol: str, side: str, quantity: float, intent: str
+    ):
+        """Serialize submissions against emergency-stop activation."""
+        with self._order_submission_lock:
+            return self._submit_order_with_intent_serialized(
+                symbol, side, quantity, intent
+            )
+
+    def _submit_order_with_intent_serialized(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
         """Persist an idempotent order intent before sending any exchange request."""
@@ -833,13 +844,14 @@ class TradingBot:
 
     def emergency_stop_trading(self, reason: str = "operator") -> None:
         """Persistently block new entries while keeping position exits enabled."""
-        with self.lock:
-            self.emergency_stop = True
-            self.emergency_stop_reason = str(reason or "operator")[:200]
-            for key, order in list(self.pending_orders.items()):
-                if order.get("expires_at") is not None:
-                    self.pending_orders.pop(key, None)
-            self._persist_state()
+        with self._order_submission_lock:
+            with self.lock:
+                self.emergency_stop = True
+                self.emergency_stop_reason = str(reason or "operator")[:200]
+                for key, order in list(self.pending_orders.items()):
+                    if order.get("expires_at") is not None:
+                        self.pending_orders.pop(key, None)
+                self._persist_state()
         logger.critical(
             "EMERGENCY STOP active (%s). New entries are disabled; existing positions remain managed.",
             self.emergency_stop_reason,
