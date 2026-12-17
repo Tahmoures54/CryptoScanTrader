@@ -1781,17 +1781,23 @@ class TradingBot:
             else (pos["entry_price"] - exit_price) * qty
         )
         fully_closed = executed_qty + 1e-12 >= original_qty
-        if entry_fee_total is None or exit_fee is None:
+        fee_missing = entry_fee_total is None or exit_fee is None
+        entry_fee = (
+            float(entry_fee_total) * (executed_qty / original_qty)
+            if entry_fee_total is not None else 0.0
+        )
+        exit_fee_value = float(exit_fee) if exit_fee is not None else 0.0
+        net_pnl = (
+            gross_pnl - entry_fee - exit_fee_value
+            if not fee_missing else 0.0
+        )
+        pnl_pct = (
+            (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
+            if pos["side"] == "long"
+            else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
+        )
+        if fee_missing:
             self.recovery_required = True
-            if not fully_closed:
-                pos["quantity"] = original_qty - executed_qty
-                if entry_fee_total is not None:
-                    pos["entry_fee_quote"] = float(entry_fee_total) * (
-                        pos["quantity"] / original_qty
-                    )
-            else:
-                with self.lock:
-                    self.positions.pop(symbol, None)
             if intent_key in self.pending_orders:
                 self.pending_orders[intent_key]["status"] = "fee_reconciliation_required"
                 self.pending_orders[intent_key]["fee_reconciliation"] = {
@@ -1801,22 +1807,14 @@ class TradingBot:
                     "executed_price": exit_price,
                     "gross_pnl": gross_pnl,
                 }
-            self._persist_state()
             logger.critical(
                 "Actual commission is unavailable for %s; realized PnL was not estimated and trading is locked.",
                 symbol,
             )
-            return
-        entry_fee = float(entry_fee_total) * (executed_qty / original_qty)
-        net_pnl = gross_pnl - entry_fee - float(exit_fee)
-        pnl_pct = (
-            (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
-            if pos["side"] == "long"
-            else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
-        )
         if not fully_closed:
             pos["quantity"] = original_qty - executed_qty
-            pos["entry_fee_quote"] = float(entry_fee_total) - entry_fee
+            if entry_fee_total is not None:
+                pos["entry_fee_quote"] = float(entry_fee_total) - entry_fee
             pos["close_order_uncertain"] = {
                 "order_id": order.get("order_id"),
                 "status": order.get("status"),
@@ -1824,15 +1822,17 @@ class TradingBot:
                 "executed_qty": executed_qty,
                 "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
             }
-            if intent_key in self.pending_orders:
+            if intent_key in self.pending_orders and not fee_missing:
                 self.pending_orders[intent_key]["status"] = "partial_close_review"
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
-                self.pending_orders.pop(intent_key, None)
+                if not fee_missing:
+                    self.pending_orders.pop(intent_key, None)
 
         with self.lock:
-            self.total_pnl += net_pnl
+            if not fee_missing:
+                self.total_pnl += net_pnl
             self._persist_state()
 
         if not fully_closed:
@@ -1880,7 +1880,7 @@ class TradingBot:
         logger.info(
             "%s Closed %s @ %.6f | gross=%.2f fee=%.2f net=%.2f (%.2f%%)",
             icon, symbol, exit_price,
-            gross_pnl, entry_fee + exit_fee, net_pnl, pnl_pct,
+            gross_pnl, entry_fee + exit_fee_value, net_pnl, pnl_pct,
         )
 
         # ── Cooldown بعد از نتیجه ─────────────────────────────────
@@ -1900,7 +1900,7 @@ class TradingBot:
                 "symbol":   symbol,
                 "side":     pos["side"],
                 "price":    exit_price,
-                "pnl":      net_pnl,
+                "pnl":      None if fee_missing else net_pnl,
                 "action":   "close",
                 "reason":   reason,
                 "trade_id": pos.get("trade_id", ""),
