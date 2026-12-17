@@ -1,41 +1,45 @@
 # Opportunity-First Machine Learning
 
-## Purpose
+## Purpose and source separation
 
-CryptoScanTrader records market opportunities, not only executed positions. The learning dataset includes:
+The learning subsystem records market opportunities and outcomes with explicit provenance. The current documented source categories are:
 
-- Directional scanner signals, including signals that are never converted into paper positions.
-- Paper positions and their net realized outcomes from SignalTracker.
+- Scanner signals, including opportunities that were never converted into positions.
+- Paper positions and their simulator outcomes.
 - Explicitly imported, vetted backtest samples.
+- Completed exchange trades only when the importer receives a reconciled, explicitly verified round-trip record.
 
-Live exchange trade history is not imported into this dataset. The opportunity table has a SQLite CHECK constraint that permits only `signal`, `paper`, and `backtest` sources.
+These sources are not equivalent observations. A signal that was never traded is a hypothetical label, a paper position is a simulated execution, a backtest is a historical model output, and an exchange fill is an execution record. Keep source identity and outcome semantics visible in analysis.
+
+The opportunity table's source constraint permits only `signal`, `paper`, and `backtest`. Verified real exchange fills are maintained separately and can replace a linked hypothetical opportunity label; they are not silently inserted as another signal or paper sample. Live exchange trade history is not automatically scraped from an account by the model.
 
 ## Opportunity lifecycle
 
-1. At signal time, the scanner stores the feature snapshot and entry reference price.
-2. On subsequent scanner refreshes, the journal updates favorable/adverse excursion (MFE/MAE).
-3. An unexecuted signal is evaluated against conservative simulated stop-loss/take-profit levels and a 24-hour horizon.
-4. If SignalTracker opens a paper position, the signal is linked to that paper trade. The model waits for the paper trade's actual exit and uses its net PnL instead of the simulated outcome.
-5. The journal stores why the paper engine did not open a position when a rejection reason is available (for example: disabled, halted, low volume, blocked risk, low quality, cooldown, or pending confirmation).
+1. At signal time, the scanner stores a feature snapshot and entry reference price.
+2. Subsequent refreshes update favorable/adverse excursion (MFE/MAE).
+3. An unexecuted signal may be evaluated against conservative simulated stop-loss/take-profit levels and a finite horizon.
+4. If SignalTracker opens a paper position, the signal is linked to that paper trade. The model waits for the paper trade's exit and uses the paper outcome instead of counting a second simulated label.
+5. The journal stores a rejection reason when the paper engine provides one.
+6. Verified exchange outcomes may be imported through the explicit importer described below.
 
-For ambiguous observations where both stop and target appear to have been crossed, stop-loss is assumed first. Unexecuted signal outcomes subtract a conservative 0.30% round-trip estimate for fees and slippage. These are simulation assumptions, not exchange fills.
+For ambiguous observations where both stop and target appear to have been crossed, stop-loss is assumed first. Unexecuted-signal outcomes subtract a conservative round-trip cost estimate; this remains a simulation assumption, not an exchange commission.
 
-## Model
+## Model behavior
 
 The current lightweight NumPy logistic-regression model:
 
-- Uses only features captured at the original signal time.
-- Requires at least 40 labeled win/loss samples and adequate class balance.
-- Trains on the earlier 80% of samples and evaluates on the chronologically later 20%.
-- Reports holdout accuracy, precision, and majority-class baseline.
-- Saves a versioned model in the user's application data folder.
-- Produces shadow probabilities only. It does not alter scanner signals, filters, sizing, paper entries, or live execution.
+- Uses features captured at the original signal time.
+- Requires a minimum labeled sample count and adequate class balance.
+- Trains chronologically and evaluates on later observations.
+- Reports holdout metrics against a majority-class baseline.
+- Saves a versioned model in the user's application-data folder.
+- Produces shadow probabilities only. It does not alter scanner signals, filters, sizing, paper entries, or exchange execution.
 
-A model that does not beat the majority baseline must not be treated as an improvement. Even a better holdout score is not evidence of profitability; walk-forward and paper-forward validation remain necessary.
+A score that does not beat the baseline must not be treated as an improvement. Even a better holdout score is not evidence of profitability; walk-forward and paper-forward validation remain necessary.
 
-## Data isolation
+## Data isolation and legacy files
 
-The opportunity model reads only its own SQLite opportunity ledger. It never reads TradingBot's exchange trade journal. The legacy heuristic learner now uses a fresh paper-only database/rules namespace. The old ambiguous `trades.db`, `rules.json`, and `win_patterns.json` files are left untouched and are not loaded, because their historical source may mix paper and live fills.
+The opportunity model reads its own SQLite opportunity ledger. The legacy heuristic learner uses a separate paper-only database/rules namespace. Ambiguous legacy files whose historical source may mix paper and live fills are not loaded by that paper-only learner.
 
 ## Storage
 
@@ -43,39 +47,23 @@ The opportunity model reads only its own SQLite opportunity ledger. It never rea
 - Model: application data folder, `learning/opportunity_model.json`
 - Paper heuristic learner: `learner_data/paper_trades.db`, `paper_rules.json`, and `paper_win_patterns.json`
 
-## Current limitations
-
-- The scanner currently observes point-in-time prices on refresh. Only explicitly scoped Observation High/Low values are used for intraperiod exits; generic daily High/Low values are ignored to avoid using pre-signal price history. Tick-by-tick or full candle replay is not implied.
-- The initial default simulated risk levels are 3% stop-loss and 7% take-profit unless row-specific values are supplied.
-- A missed signal's reason is only as precise as the paper engine's recorded decision. Pending confirmation and other deferred states may remain unresolved until linked or expired.
-- Backtest samples must be imported with point-in-time features. Never pass future-derived features into the sample.
-- The model is intentionally not connected to live order execution.
-
-
 ## Verified real exchange fills
 
-Closed real trades may be imported through `OpportunityLearning.sync_real_trades()`.
-The importer accepts only records that explicitly identify the exchange and a stable
-unique ID for one completed round-trip position (not each individual partial fill), are marked `exchange_verified=True`, are closed, and provide
-`pnl_is_net=True` with a finite `net_return_pct`, entry/exit prices and timestamps.
-Open orders, partial/unconfirmed fills, gross PnL, and unverified/manual records are
-rejected. Duplicate exchange fills are ignored using the exchange + trade ID key.
+Closed real trades may be imported through `OpportunityLearning.sync_real_trades()`. The importer accepts only records that explicitly identify the exchange and a stable unique ID for one completed round-trip position, are marked `exchange_verified=True`, are closed, and provide `pnl_is_net=True` with a finite `net_return_pct`, entry/exit prices, and timestamps.
 
-Real fills are stored in a separate ledger from scanner and Paper opportunities.
-If a real fill is explicitly linked to an existing opportunity, its verified
-exchange outcome replaces that opportunity's hypothetical label for training;
-the two are never counted as separate samples. The model combines eligible
-sources with inverse-square-root source balancing and reports holdout metrics by
-source, so a large Paper or backtest history cannot dominate the model unchecked.
+Open orders, partial/unconfirmed fills, gross PnL, and unverified/manual records are rejected. Duplicate exchange fills are ignored using the exchange + trade ID key.
 
-This is an ingestion capability only. The current trading bot's live execution
-remains disabled; no live orders are enabled by importing real trade records.
-The caller must obtain and verify fills from the exchange before invoking the API.
+Real fills remain distinct from scanner and Paper opportunities. If a real fill is explicitly linked to an existing opportunity, its verified exchange outcome replaces that opportunity's hypothetical label; the two are not counted as separate samples. The model applies source balancing and reports holdout metrics by source.
 
+**Important trust boundary:** `exchange_verified=True` is an explicit assertion by trusted caller code, not cryptographic proof performed by this module. Only trusted code that has reconciled the complete round-trip against exchange order and trade history should call the importer. Aggregate multiple partial fills and their fees into one completed-trade record before import.
 
-**Verification boundary:** `exchange_verified=True` is an explicit assertion by
-the trusted importer, not cryptographic proof performed by this module. Only
-trusted code that has reconciled the complete round-trip against the exchange's
-order and trade history should call the importer. For a position closed through
-multiple partial fills, aggregate the fills and fees into one completed-trade
-record before import.
+## Current limitations
+
+- Scanner observations are point-in-time refreshes, not tick-by-tick market replay.
+- The initial default simulated risk levels are assumptions unless row-specific values are supplied.
+- A missed signal's reason is only as precise as the paper engine's recorded decision.
+- Backtest samples must contain point-in-time features; future-derived features would leak information.
+- The model is not connected to live order execution.
+- Real-money execution remains blocked in the current trading bot.
+
+For model implementation details and source checks, consult `learning/opportunity_learning.py` and the associated tests. Do not interpret a model score as a trade recommendation or a verified probability of profit.
