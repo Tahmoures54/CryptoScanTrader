@@ -638,12 +638,26 @@ class CCXTClient(ExchangeBase):
             seen_ids.add(normalized_id)
             try:
                 status = self.get_order_status(formatted, normalized_id)
+                normalized_status = str(status.get("status") or "UNKNOWN").upper()
+                executed_qty = status.get("executed_qty")
+                try:
+                    has_partial_fill = float(executed_qty or 0) > 0
+                except (TypeError, ValueError):
+                    has_partial_fill = False
+                status_map = {
+                    "CLOSED": "FILLED",
+                    "OPEN": "PARTIALLY_FILLED" if has_partial_fill else "NEW",
+                    "CANCELED": "CANCELED",
+                    "CANCELLED": "CANCELED",
+                    "EXPIRED": "EXPIRED",
+                    "REJECTED": "REJECTED",
+                }
                 child_statuses.append({
                     "order_id": normalized_id,
                     "client_order_id": child.get("clientOrderId") or status.get("client_order_id"),
                     "symbol": status.get("symbol") or raw.get("symbol"),
-                    "status": str(status.get("status") or "UNKNOWN").upper(),
-                    "executed_qty": status.get("executed_qty"),
+                    "status": status_map.get(normalized_status, normalized_status),
+                    "executed_qty": executed_qty,
                     "quantity": status.get("quantity"),
                 })
             except Exception as exc:
