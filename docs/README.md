@@ -8,7 +8,7 @@ This directory contains the maintained technical and operator documentation for 
 
 | Document | Purpose |
 | --- | --- |
-| [User guide](USER_GUIDE.md) | Install, launch, understand application modes, and locate features |
+| [Interactive HTML user guide](user-guide.html) | Step-by-step workflows for scanning, signals, research, paper trading, learning, and safe operation |\n| [Text user guide](USER_GUIDE.md) | Compact reference for installation, application modes, and operational limits |
 | [Exchange operations](EXCHANGE_OPERATIONS.md) | Binance Spot Testnet preflight, WebSocket smoke test, safety boundaries |
 | [Security](SECURITY.md) | Credentials, local data, encryption, and incident response |
 | [Release readiness](RELEASE_READINESS.md) | Current limitations, release gates, and production-readiness decision |
