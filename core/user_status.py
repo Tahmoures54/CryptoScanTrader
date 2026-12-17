@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -50,12 +51,44 @@ class StatusIntegrityError(RuntimeError):
 
 _STATUS_LOCK = threading.RLock()
 
+
+@contextmanager
+def _cross_process_status_lock():
+    """Serialize status read/modify/write operations across app processes."""
+    lock_path = USER_STATUS_FILE + ".lock"
+    lock_dir = os.path.dirname(lock_path)
+    if lock_dir:
+        os.makedirs(lock_dir, exist_ok=True)
+
+    with open(lock_path, "a+b") as lock_file:
+        # Windows byte-range locks require the target byte to exist.
+        lock_file.seek(0, os.SEEK_END)
+        if lock_file.tell() == 0:
+            lock_file.write(b"\\0")
+            lock_file.flush()
+        lock_file.seek(0)
+
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
 # ══════════════════════════════════════════════════════════════
 # Constants
 # ══════════════════════════════════════════════════════════════
 
 VALID_PLAN_MONTHS: Tuple[int, ...] = (1, 3, 12)
-MAX_USED_TX_HASHES: int = 500
 MAX_TX_AGE_HOURS: int = 48
 CLOCK_ROLLBACK_TOLERANCE_SEC: int = 3600
 _REPLACE_RETRY_COUNT: int = 5
@@ -165,9 +198,8 @@ def _normalize(
         s["refresh_count"] = DAILY_FREE_REFRESH_LIMIT
         s["last_refresh_date"] = today_str
 
-    tx_hashes: List[str] = s.get("used_tx_hashes", [])
-    if len(tx_hashes) > MAX_USED_TX_HASHES:
-        s["used_tx_hashes"] = tx_hashes[-MAX_USED_TX_HASHES:]
+    # Payment transaction IDs are replay-protection records. Never prune this
+    # list: an old payment must not become reusable after an arbitrary count.
 
     return s
 
@@ -276,7 +308,7 @@ def load_user_status(device_id: Optional[str] = None) -> Dict[str, Any]:
     """
     did = device_id or get_device_id()
 
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         _cleanup_orphan_tmps()
         try:
             st = _read_raw(did)
@@ -634,8 +666,8 @@ def verify_usdt_transaction(
         if tx_hash in st.get("used_tx_hashes", []):
             return False, "This transaction hash has already been used (concurrent check)."
 
-        hashes = st.get("used_tx_hashes", []) + [tx_hash]
-        st["used_tx_hashes"] = hashes[-MAX_USED_TX_HASHES:]
+        hashes = st.get("used_tx_hashes", [])
+        st["used_tx_hashes"] = hashes + [tx_hash]
 
         expiry = (
             datetime.now(timezone.utc) + timedelta(days=months * 30)
