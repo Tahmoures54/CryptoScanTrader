@@ -726,7 +726,7 @@ def test_binance_entry_does_not_mark_inactive_oco_as_protected(tmp_path):
 
     assert bot.recovery_required is True
     assert position["protection_status"] == "unknown"
-    assert position["protection_order_list_id"] not in position
+    assert "protection_order_list_id" not in position
     assert any(
         item["status"] == "protection_submission_unknown"
         for item in bot.pending_orders.values()
