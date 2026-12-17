@@ -162,3 +162,46 @@ def test_missing_actual_exit_fee_never_estimates_realized_pnl(tmp_path):
     assert "BTC/USDT" not in bot.positions
     assert bot.pending_orders["close-intent"]["status"] == "fee_reconciliation_required"
     assert bot.recovery_required is True
+
+
+def test_ccxt_parser_extracts_commissions_from_binance_fill_payload():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    parsed = client._parse_order({
+        "id": "42",
+        "symbol": "BTC/USDT",
+        "filled": 0.01,
+        "average": 50_000,
+        "status": "closed",
+        "info": {
+            "fills": [
+                {"commission": "0.000005", "commissionAsset": "BTC"},
+                {"commission": "0.20", "commissionAsset": "USDT"},
+            ]
+        },
+    })
+    assert parsed["fee"] == [
+        {"cost": 0.000005, "currency": "BTC"},
+        {"cost": 0.2, "currency": "USDT"},
+    ]
+
+
+def test_ccxt_recovers_missing_order_fee_from_matching_trades():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    client.exchange = SimpleNamespace(fetch_my_trades=Mock(return_value=[
+        {"order": "other", "fee": {"cost": 9.0, "currency": "USDT"}},
+        {"order": "42", "fee": {"cost": 0.1, "currency": "USDT"}},
+        {"order": "42", "fee": {"cost": 0.00001, "currency": "BTC"}},
+    ]))
+    client._call = Mock(side_effect=lambda fn, *args, **kwargs: fn(*args, **kwargs))
+    parsed = client._enrich_order_fee_from_trades({
+        "order_id": "42", "symbol": "BTC/USDT", "fee": None,
+    })
+    assert parsed["fee"] == [
+        {"cost": 0.1, "currency": "USDT"},
+        {"cost": 0.00001, "currency": "BTC"},
+    ]
+    client.exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
