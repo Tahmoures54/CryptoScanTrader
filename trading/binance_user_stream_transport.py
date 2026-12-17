@@ -116,6 +116,7 @@ class BinanceSpotTestnetUserStream:
                 app.close()
             except Exception:
                 logger.debug("User stream socket close raised during shutdown.")
+        self._set_connected(False, "client_stopped")
         thread = self._thread
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.1, float(timeout)))
