@@ -376,77 +376,28 @@ class TestUserStatus:
 
     # ── Verify USDT ───────────────────────────────────────────
 
-    def test_verify_success(self, usdt_tx_response):
+    def test_verify_success_is_blocked_without_central_service(self, usdt_tx_response):
         fetch = MagicMock(return_value=usdt_tx_response)
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": [], "device_id": "dev"}):
-            with patch("core.user_status.save_user_status"):
-                ok, msg = verify_usdt_transaction("abc123", months=1,
-                                                   fetch_func=fetch, device_id="dev")
-        assert ok is True and msg == ""
-
-    def test_verify_wrong_recipient(self, usdt_tx_response):
-        tx = dict(usdt_tx_response)
-        tx["trigger_info"]["parameter"]["_to"] = "WrongAddress"
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": []}):
-            ok, msg = verify_usdt_transaction("abc123", months=1,
-                                               fetch_func=MagicMock(return_value=tx),
-                                               device_id="dev")
+        ok, msg = verify_usdt_transaction(
+            "a" * 64, months=1, fetch_func=fetch, device_id="dev"
+        )
         assert ok is False
-        assert "ecipient" in msg or "mismatch" in msg.lower()
+        assert "Central Premium verification is not configured" in msg
+        fetch.assert_not_called()
 
-    def test_verify_wrong_amount(self, usdt_tx_response):
-        tx = dict(usdt_tx_response)
-        tx["trigger_info"]["parameter"]["_value"] = "5000000"
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": []}):
-            ok, msg = verify_usdt_transaction("abc123", months=1,
-                                               fetch_func=MagicMock(return_value=tx),
-                                               device_id="dev")
+    def test_verify_invalid_hash(self):
+        ok, msg = verify_usdt_transaction(
+            "abc123", months=1, fetch_func=MagicMock(), device_id="dev"
+        )
         assert ok is False
-
-    def test_verify_failed_transaction(self, usdt_tx_response):
-        tx = {**usdt_tx_response, "contractRet": "FAILED"}
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": []}):
-            ok, msg = verify_usdt_transaction("abc123", months=1,
-                                               fetch_func=MagicMock(return_value=tx),
-                                               device_id="dev")
-        assert ok is False
-
-    def test_verify_empty_hash(self):
-        ok, msg = verify_usdt_transaction("", months=1,
-                                           fetch_func=MagicMock(), device_id="dev")
-        assert ok is False
-        assert "hash" in msg.lower() or "empty" in msg.lower()
-
-    def test_verify_no_internet(self):
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": []}):
-            ok, msg = verify_usdt_transaction(
-                "abc123", months=1,
-                fetch_func=MagicMock(return_value={"error": "NO_INTERNET"}),
-                device_id="dev",
-            )
-        assert ok is False
-        assert "internet" in msg.lower() or "connection" in msg.lower()
-
-    def test_verify_duplicate_hash(self, usdt_tx_response):
-        with patch("core.user_status.load_user_status",
-                   return_value={"used_tx_hashes": ["abc123"]}):
-            ok, msg = verify_usdt_transaction(
-                "abc123", months=1,
-                fetch_func=MagicMock(return_value=usdt_tx_response),
-                device_id="dev",
-            )
-        assert ok is False
-        assert "already" in msg.lower() or "used" in msg.lower()
+        assert "64 hexadecimal" in msg
 
     def test_verify_invalid_months(self):
-        ok, msg = verify_usdt_transaction("abc123", months=6,
-                                           fetch_func=MagicMock(), device_id="dev")
+        ok, msg = verify_usdt_transaction(
+            "a" * 64, months=6, fetch_func=MagicMock(), device_id="dev"
+        )
         assert ok is False
+        assert "Invalid months" in msg
 
 
 # ══════════════════════════════════════════════════════════════
