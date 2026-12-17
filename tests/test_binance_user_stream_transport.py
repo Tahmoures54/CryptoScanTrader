@@ -61,6 +61,7 @@ class _FakeWebSocketApp:
     def run_forever(self, **kwargs):
         assert self.url == TESTNET_WS_API_URL
         assert kwargs["ping_interval"] == 20
+        assert kwargs["ping_timeout"] == 10
         self.on_open(self)
         request = json.loads(self.sent[0])
         self.on_message(
@@ -182,8 +183,42 @@ def test_transport_forwards_events_only_from_authenticated_current_socket():
     current_socket = object()
     stream._app = current_socket
     stream._subscribed = True
+    stream._active_subscription_id = 4
     event = {"subscriptionId": 4, "event": {"e": "outboundAccountPosition", "E": 1700000000000, "u": 1700000000000, "B": []}}
     stream._on_message(old_socket, json.dumps(event))
     stream._on_message(current_socket, json.dumps(event))
     assert len(received) == 1
     assert received[0]["subscriptionId"] == 4
+
+
+def test_transport_ignores_events_from_an_unrecognized_subscription_id():
+    received = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=received.append,
+        on_connected=lambda: None, on_disconnected=lambda reason: None,
+    )
+    socket = object()
+    stream._app = socket
+    stream._subscribed = True
+    stream._active_subscription_id = 4
+    stream._on_message(socket, json.dumps({
+        "subscriptionId": 5,
+        "event": {"e": "outboundAccountPosition", "E": 1700000000000, "u": 1700000000000, "B": []},
+    }))
+    assert received == []
+
+
+def test_transport_ignores_events_without_subscription_id():
+    received = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=received.append,
+        on_connected=lambda: None, on_disconnected=lambda reason: None,
+    )
+    socket = object()
+    stream._app = socket
+    stream._subscribed = True
+    stream._active_subscription_id = 4
+    stream._on_message(socket, json.dumps({
+        "event": {"e": "outboundAccountPosition", "E": 1700000000000, "u": 1700000000000, "B": []},
+    }))
+    assert received == []
