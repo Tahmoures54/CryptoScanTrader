@@ -15,6 +15,9 @@ FIXES vs v2.0
 
 import time
 import random
+import json
+import os
+from pathlib import Path
 import math
 import threading
 import logging
@@ -79,6 +82,7 @@ class SimulatorClient(ExchangeBase):
         history_seed_candles: int = 300,
         max_history_len: int = 5000,
         fee_rate: float = 0.001,          # 0.1% کارمزد واقعی
+        state_file: Optional[str] = None,
     ):
         super().__init__(
             api_key="simulator", api_secret="simulator", testnet=testnet
@@ -140,11 +144,97 @@ class SimulatorClient(ExchangeBase):
             self._build_order_book(symbol)
             self._last_price_update_ts[symbol] = time.time()
 
+        self.state_file = Path(state_file).expanduser() if state_file else None
+        if self.state_file and self.state_file.exists():
+            self._load_state()
+        elif self.state_file:
+            self._save_state()
+
         logger.info(
             "Simulator v2.1 | symbols=%d  quote=%s  interval=%s  fee=%.3f%%",
             len(self.symbols), self.quote_currency,
             history_interval, self.fee_rate * 100,
         )
+
+    # ──────────────────────────────────────────────────────────────────
+    # Durable simulator state
+    # ──────────────────────────────────────────────────────────────────
+    def _state_payload(self) -> Dict[str, Any]:
+        return {
+            "version": 1,
+            "symbols": self.symbols,
+            "quote_currency": self.quote_currency,
+            "history_interval_ms": self.history_interval_ms,
+            "fee_rate": self.fee_rate,
+            "current_time": self.current_time,
+            "balances": dict(self.balances),
+            "prices": self.prices,
+            "price_history": {key: list(value) for key, value in self.price_history.items()},
+            "orders": self.orders,
+            "order_history": self.order_history,
+            "next_order_id": self.next_order_id,
+        }
+
+    def _save_state(self) -> None:
+        if self.state_file is None:
+            return
+        payload = self._state_payload()
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.state_file.with_suffix(self.state_file.suffix + ".tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, self.state_file)
+
+    def _load_state(self) -> None:
+        if self.state_file is None:
+            return
+        try:
+            with self.state_file.open("r", encoding="utf-8") as handle:
+                state = json.load(handle)
+            if state.get("version") != 1:
+                raise ValueError("Unsupported simulator state version")
+            if (
+                state.get("symbols") != self.symbols
+                or state.get("quote_currency") != self.quote_currency
+                or int(state.get("history_interval_ms", 0)) != self.history_interval_ms
+                or abs(float(state.get("fee_rate", -1)) - self.fee_rate) > 1e-12
+            ):
+                raise ValueError("Simulator state configuration does not match this session")
+            balances = state.get("balances")
+            prices = state.get("prices")
+            histories = state.get("price_history")
+            orders = state.get("orders")
+            order_history = state.get("order_history")
+            if not all(isinstance(value, dict) for value in (balances, prices, histories, orders)):
+                raise ValueError("Simulator state has invalid mappings")
+            if not isinstance(order_history, list):
+                raise ValueError("Simulator order history is invalid")
+            if set(prices) != set(self.symbols) or set(histories) != set(self.symbols):
+                raise ValueError("Simulator state is missing configured symbols")
+            restored_history = {}
+            for symbol in self.symbols:
+                candles = histories[symbol]
+                if not isinstance(candles, list) or not candles:
+                    raise ValueError(f"Simulator history is empty for {symbol}")
+                restored_history[symbol] = deque(candles, maxlen=self.max_history_len)
+            self.balances = defaultdict(float, {str(k): float(v) for k, v in balances.items()})
+            self.prices = {str(k): float(v) for k, v in prices.items()}
+            self.price_history = restored_history
+            self.orders = orders
+            self.order_history = order_history
+            self.next_order_id = int(state.get("next_order_id", 1))
+            self.current_time = int(state["current_time"])
+            # Wall-clock throttling restarts from process startup; simulated
+            # time and all trading/account state remain continuous.
+            self._last_price_update_ts = {symbol: time.time() for symbol in self.symbols}
+            for symbol in self.symbols:
+                self._build_order_book(symbol)
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"Simulator state could not be restored safely from {self.state_file}: {exc}"
+            ) from exc
 
     # ──────────────────────────────────────────────────────────────────
     # Internal helpers
@@ -366,10 +456,12 @@ class SimulatorClient(ExchangeBase):
                 self._last_price_update_ts[symbol] = now_wall
                 advanced = True
 
-            # Simulated time advances only when a new native candle is appended.
+            # The simulation clock represents completed native candles.
+            # Do not advance it on frequent polling calls that append no data.
             if advanced:
                 self.current_time += interval_ms
             self._match_orders()
+            self._save_state()
 
     def force_update_prices(self, interval_ms: Optional[int] = None) -> None:
         """
@@ -407,6 +499,7 @@ class SimulatorClient(ExchangeBase):
 
             self.current_time += interval_ms
             self._match_orders()
+            self._save_state()
 
     # ──────────────────────────────────────────────────────────────────
     # Limit-order matching engine
@@ -548,6 +641,10 @@ class SimulatorClient(ExchangeBase):
         with self.lock:
             return dict(self.balances)
 
+    def get_total_balances(self) -> Dict[str, float]:
+        """Simulator balances are fully settled; return a consistent snapshot."""
+        return self.get_balances()
+
     def get_balance(self, asset: str) -> float:
         return float(self.balances.get(asset.upper(), 0.0))
 
@@ -616,6 +713,7 @@ class SimulatorClient(ExchangeBase):
                 self.orders[order_id] = order
                 self._match_orders()
 
+            self._save_state()
             return self._parse_order(order)
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict:
@@ -625,6 +723,7 @@ class SimulatorClient(ExchangeBase):
                 order["status"]      = "canceled"
                 order["update_time"] = self.current_time
                 self.order_history.append(order)
+                self._save_state()
                 return self._parse_order(order)
             return {"order_id": order_id, "status": "not found"}
 
