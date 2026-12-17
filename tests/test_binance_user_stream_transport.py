@@ -118,3 +118,72 @@ def test_transport_authenticates_before_forwarding_events_and_stops_cleanly():
         stream.stop()
     assert stream.connected is False
     assert disconnected_reasons == ["client_stopped"]
+
+
+def test_transport_ignores_events_before_subscription_acknowledgement():
+    received = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=received.append,
+        on_connected=lambda: None, on_disconnected=lambda reason: None,
+    )
+    socket = object()
+    stream._app = socket
+    stream._active_request_id = "active-request"
+    stream._on_message(socket, json.dumps({
+        "subscriptionId": 4,
+        "event": {"e": "outboundAccountPosition", "E": 1700000000000, "u": 1700000000000, "B": []},
+    }))
+    assert received == []
+    assert stream.connected is False
+
+
+def test_transport_ignores_late_subscription_ack_from_superseded_socket():
+    connected = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=lambda event: None,
+        on_connected=lambda: connected.append(True), on_disconnected=lambda reason: None,
+    )
+    old_socket = object()
+    current_socket = object()
+    stream._app = current_socket
+    stream._active_request_id = "current-request"
+    stream._on_message(old_socket, json.dumps({
+        "id": "current-request", "status": 200,
+        "result": {"subscriptionId": 9},
+    }))
+    assert connected == []
+    assert stream.connected is False
+    assert stream._subscribed is False
+
+
+def test_transport_ignores_close_callback_from_superseded_socket():
+    disconnected = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=lambda event: None,
+        on_connected=lambda: None, on_disconnected=disconnected.append,
+    )
+    old_socket = object()
+    current_socket = object()
+    stream._app = current_socket
+    stream._connected = True
+    stream._subscribed = True
+    stream._on_close(old_socket, 1000, "late close")
+    assert stream.connected is True
+    assert disconnected == []
+
+
+def test_transport_forwards_events_only_from_authenticated_current_socket():
+    received = []
+    stream = BinanceSpotTestnetUserStream(
+        "test-key", "test-secret", on_event=received.append,
+        on_connected=lambda: None, on_disconnected=lambda reason: None,
+    )
+    old_socket = object()
+    current_socket = object()
+    stream._app = current_socket
+    stream._subscribed = True
+    event = {"subscriptionId": 4, "event": {"e": "outboundAccountPosition", "E": 1700000000000, "u": 1700000000000, "B": []}}
+    stream._on_message(old_socket, json.dumps(event))
+    stream._on_message(current_socket, json.dumps(event))
+    assert len(received) == 1
+    assert received[0]["subscriptionId"] == 4
