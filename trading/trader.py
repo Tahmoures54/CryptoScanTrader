@@ -331,7 +331,9 @@ class TradingBot:
                 ]
                 active_slots = len(self.positions) + len(pending_entries)
                 active_slots -= len(same_symbol_confirmations)
-                maximum = int(getattr(self.config, "max_open_positions", 3))
+                maximum = int(
+                    getattr(getattr(self, "config", None), "max_open_positions", 3)
+                )
                 if active_slots >= maximum:
                     raise RuntimeError(
                         f"Maximum open-position limit reached ({maximum}); entry rejected."
