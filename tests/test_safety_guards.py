@@ -1139,3 +1139,123 @@ def test_recovery_flags_stream_rest_order_state_disagreement(tmp_path):
     assert len(protection["stream_event_mismatches"]) == 2
     assert any("stream and REST order states disagree" in error for error in report["errors"])
     bot.exchange.cancel_protective_oco.assert_not_called()
+
+
+
+def test_bot_start_requires_current_entitlement(monkeypatch):
+    from trading.bot_config import BotConfig
+    bot = TradingBot.get_instance(config=BotConfig(exchange="simulator"))
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+    with pytest.raises(PermissionError, match="Bot access is not active"):
+        bot.start()
+    assert bot.running is False
+
+
+def test_entry_order_is_blocked_before_exchange_submission_without_entitlement(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+    with pytest.raises(PermissionError, match="Bot access is not active"):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.01, "entry")
+    bot.exchange.place_order.assert_not_called()
+    assert bot.pending_orders == {}
+
+
+def test_entitlement_lookup_failure_fails_closed_for_entry(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+
+    def unavailable():
+        raise OSError("status store unavailable")
+
+    monkeypatch.setattr("core.user_status.has_bot_access", unavailable)
+    with pytest.raises(RuntimeError, match="Unable to verify bot access"):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.01, "confirmed-entry")
+    bot.exchange.place_order.assert_not_called()
+    assert bot.pending_orders == {}
+
+
+def test_close_order_remains_available_after_entitlement_expiry(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-1", "status": "closed",
+        "executed_qty": 0.01, "executed_price": 100.0,
+    }
+    monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
+    result, intent_key = bot._submit_order_with_intent(
+        "BTC/USDT", "sell", 0.01, "close"
+    )
+    assert result["order_id"] == "exit-1"
+    assert intent_key in bot.pending_orders
+    bot.exchange.place_order.assert_called_once()
+
+
+def test_binance_requires_both_credentials_and_never_falls_back_to_simulator():
+    from trading.bot_config import BotConfig, validate_config
+    config = BotConfig(exchange="binance", testnet=True, api_key="only-key")
+    errors = validate_config(config)
+    assert any("Both Binance API key and API secret are required" in item for item in errors)
+
+
+def test_binance_testnet_accepts_complete_credentials_and_spot_only():
+    from trading.bot_config import BotConfig, validate_config
+    config = BotConfig(
+        exchange="binance", testnet=True, api_key="test-key",
+        api_secret="test-secret", futures=False,
+    )
+    assert validate_config(config) == []
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_risk_validation_rejects_non_finite_numbers(value):
+    from trading.bot_config import BotConfig, validate_config
+    assert any(
+        "risk_per_trade must be a finite number" in item
+        for item in validate_config(BotConfig(risk_per_trade=value))
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("risk_per_trade", 5.01), ("max_open_positions", 21),
+        ("stop_loss_percent", 0), ("take_profit_percent", 501),
+        ("max_drawdown_percent", 100.1), ("fixed_position_quote", -1),
+        ("min_signal_strength", 1.1), ("check_interval_seconds", 4),
+        ("kline_limit", 1001),
+    ],
+)
+def test_risk_validation_rejects_out_of_range_values(field, value):
+    from trading.bot_config import BotConfig, validate_config
+    config = BotConfig()
+    setattr(config, field, value)
+    assert validate_config(config)
+
+
+def test_config_rejects_futures_and_unknown_exchanges():
+    from trading.bot_config import BotConfig, validate_config
+    assert any(
+        "Futures trading is disabled" in item
+        for item in validate_config(BotConfig(futures=True))
+    )
+    assert any(
+        "Unsupported exchange" in item
+        for item in validate_config(BotConfig(exchange="toobit"))
+    )
+
+
+def test_config_rejects_duplicate_and_malformed_market_symbols():
+    from trading.bot_config import BotConfig, validate_config
+    duplicate = BotConfig(trading_pairs=["BTCUSDT", "BTC/USDT"])
+    malformed = BotConfig(trading_pairs=["BTC/USDT;DROP TABLE"])
+    assert any("duplicate markets" in item for item in validate_config(duplicate))
+    assert any("valid symbol" in item for item in validate_config(malformed))
+
+
+def test_direct_exchange_initialization_rejects_missing_testnet_credentials():
+    from trading.bot_config import BotConfig
+    bot = object.__new__(TradingBot)
+    bot.config = BotConfig(exchange="binance", testnet=True, api_key="", api_secret="")
+    with pytest.raises(RuntimeError, match="Both Binance API key and API secret are required"):
+        bot._init_exchange()
