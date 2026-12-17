@@ -49,7 +49,7 @@ def test_premium_dialog_does_not_perform_client_side_payment_activation():
     assert not verifier_calls
     source = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "premium_window.py"
     assert "state=\"disabled\"" in source.read_text(encoding="utf-8")
-    assert "Do not transfer funds" in source.read_text(encoding="utf-8")
+    assert "Do not send funds" in source.read_text(encoding="utf-8")
 
 
 def test_checkout_has_no_transaction_hash_entrypoint():
