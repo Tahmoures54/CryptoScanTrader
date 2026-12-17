@@ -286,6 +286,8 @@ class TradingBotPanel:
 
         for text, bg, fg, cmd in [
             ("⚙️ Settings", T.WARNING, T.TEXT_PRIMARY,    self.open_bot_settings),
+            ("🛑 E-Stop",    T.DANGER,  T.TEXT_ON_PRIMARY, self.emergency_stop_bot),
+            ("↻ Resume",    T.WARNING, T.TEXT_PRIMARY,    self.resume_bot_entries),
             ("⏹ Stop",      T.DANGER,  T.TEXT_ON_PRIMARY, self.stop_bot),
             ("▶ Start",     T.SUCCESS, T.TEXT_ON_PRIMARY, self.start_bot),
         ]:
@@ -304,6 +306,11 @@ class TradingBotPanel:
             elif text == "⏹ Stop":
                 self._stop_btn = btn
                 self._stop_btn.config(state="disabled")
+            elif text == "🛑 E-Stop":
+                self._emergency_btn = btn
+            elif text == "↻ Resume":
+                self._resume_btn = btn
+                self._resume_btn.config(state="disabled")
 
     def _build_status_tab(self) -> None:
         tab = tk.Frame(self._nb, bg=T.BG_APP)
@@ -496,6 +503,42 @@ class TradingBotPanel:
         except Exception as exc:
             messagebox.showerror("Stop Error", str(exc), parent=self.dlg)
 
+    def emergency_stop_bot(self) -> None:
+        if not self.bot:
+            self._attach_bot()
+        if not self.bot:
+            messagebox.showerror("Bot Error", "Could not initialize bot.", parent=self.dlg)
+            return
+        if not messagebox.askyesno(
+            "Emergency Stop",
+            "Disable all new entries and cancel pending confirmation entries? "
+            "Existing positions will remain monitored for stop-loss and take-profit exits.",
+            parent=self.dlg,
+        ):
+            return
+        try:
+            self.bot.emergency_stop_trading("operator")
+            self._update_status()
+            self.log("🛑 Emergency stop active. New entries disabled; open positions remain managed.", "warning")
+        except Exception as exc:
+            messagebox.showerror("Emergency Stop Error", str(exc), parent=self.dlg)
+
+    def resume_bot_entries(self) -> None:
+        if not self.bot:
+            return
+        if not messagebox.askyesno(
+            "Resume Entries",
+            "Re-enable new entries? This will not clear any unresolved exchange-recovery lock.",
+            parent=self.dlg,
+        ):
+            return
+        try:
+            self.bot.reset_emergency_stop()
+            self._update_status()
+            self.log("▶ New entries re-enabled.", "success")
+        except Exception as exc:
+            messagebox.showerror("Resume Error", str(exc), parent=self.dlg)
+
     def _set_running_ui(self, running: bool) -> None:
         if running:
             self._start_btn.config(state="disabled")
@@ -643,6 +686,21 @@ class TradingBotPanel:
                     else "disabled"
                 )
             )
+            emergency_active = bool(status.get("emergency_stop", False))
+            recovery_active = bool(status.get("recovery_required", False))
+            self._emergency_btn.config(state=("disabled" if emergency_active else "normal"))
+            self._resume_btn.config(
+                state=("normal" if emergency_active and not recovery_active else "disabled")
+            )
+            if emergency_active:
+                self._status_bar.config(
+                    text="🛑 Emergency Stop: new entries disabled; exits monitored",
+                    bg=T.DANGER,
+                )
+            elif status.get("running"):
+                self._status_bar.config(text="🟢  Bot: Running", bg=T.SUCCESS_DARK)
+            else:
+                self._status_bar.config(text="🔴  Bot: Stopped", bg=T.PRIMARY)
             bal = status.get("current_balance", 0)
             self._metric_labels["Balance"].config(text=f"{bal:.2f} USDT")
 

@@ -1,0 +1,126 @@
+"""Mocked end-to-end Binance Spot entry/protection/restart recovery test.
+
+No network calls or exchange orders are made. The fake exchange models the
+read-only response surface needed to verify the persisted OCO lifecycle.
+"""
+import json
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from trading.trader import TradingBot
+
+
+def _bot(tmp_path):
+    bot = object.__new__(TradingBot)
+    bot.lock = threading.RLock()
+    bot._order_submission_lock = threading.RLock()
+    bot.state_file = Path(tmp_path) / "trading_state.json"
+    bot.positions = {}
+    bot.pending_orders = {}
+    bot.current_balance = 250.0
+    bot.total_pnl = 0.0
+    bot.recovery_required = False
+    bot.config = SimpleNamespace(
+        exchange="binance",
+        quote_currency="USDT",
+        risk_per_trade=1.0,
+        position_size_mode="fixed",
+        fixed_position_quote=100.0,
+        trailing_distance_pct=1.5,
+    )
+    bot.learning_enabled = False
+    bot.learner = None
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+    bot.exchange = Mock()
+    return bot
+
+
+def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
+    """A confirmed entry is protected, persisted, and verifiable after restart."""
+    exchange = Mock()
+    exchange.get_balance.return_value = 1000.0
+    exchange.place_order.return_value = {
+        "order_id": "testnet-entry-001",
+        "status": "closed",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }
+    exchange.place_protective_oco.return_value = {
+        "order_list_id": "testnet-oco-001",
+        "client_order_id": "cs-oco-testnet-001",
+        "status": "EXECUTING",
+    }
+
+    first = _bot(tmp_path)
+    first.exchange = exchange
+    order = {
+        "symbol": "BTC/USDT",
+        "stop_loss_price": 63000.0,
+        "take_profit_price": 70000.0,
+    }
+
+    with patch("trading.trader.calculate_position_size", return_value=0.02), patch(
+        "trading.trader.log_trade"
+    ):
+        first._execute_confirmed_order(order, current_price=65000.0)
+
+    position = first.positions["BTC/USDT"]
+    assert position["quantity"] == 0.02
+    assert position["entry_price"] == 65000.0
+    assert position["protection_status"] == "active"
+    assert position["protection_order_list_id"] == "testnet-oco-001"
+    assert first.pending_orders == {}
+    assert first.recovery_required is False
+    exchange.place_protective_oco.assert_called_once_with(
+        symbol="BTC/USDT",
+        quantity=0.02,
+        stop_price=63000.0,
+        take_profit_price=70000.0,
+        client_order_id=position["protection_client_order_id"],
+    )
+
+    persisted = json.loads(first.state_file.read_text(encoding="utf-8"))
+    assert persisted["positions"]["BTC/USDT"]["protection_order_list_id"] == "testnet-oco-001"
+
+    # A restart must lock trading and require a fresh, read-only exchange check.
+    restored = _bot(tmp_path)
+    restored.exchange = exchange
+    restored._load_persistent_state()
+    assert restored.recovery_required is True
+    assert restored.positions["BTC/USDT"]["protection_order_list_id"] == "testnet-oco-001"
+
+    exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.0, "USDT": 800.0},
+        "used": {"BTC": 0.02, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 800.0},
+    }
+    exchange.get_open_orders.return_value = []
+    exchange.get_order_history.return_value = [{
+        "order_id": "testnet-entry-001",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "status": "closed",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }]
+    exchange.get_open_protective_ocos.return_value = [{
+        "orderListId": "testnet-oco-001",
+        "listOrderStatus": "EXECUTING",
+    }]
+    exchange.get_protective_oco_status.return_value = {
+        "orderListId": "testnet-oco-001",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 11}, {"orderId": 12}],
+    }
+
+    report = restored.inspect_recovery()
+
+    assert report["complete"] is True
+    assert report["automatic_clear"] is False
+    assert report["protective_order_lists_available"] is True
+    assert report["positions"][0]["protective_oco"]["active"] is True
+    assert report["positions"][0]["protective_oco"]["verified"] is True
+    assert report["positions"][0]["balance_is_attributable_to_bot"] is False
+    assert restored.recovery_required is True
