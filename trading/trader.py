@@ -35,6 +35,11 @@ from learning.learner import TradeLearner
 
 from .bot_config import BotConfig, load_config, validate_config
 from .exchange_base import ExchangeBase
+from .binance_user_stream import (
+    ingest_user_stream_event,
+    mark_user_stream_disconnected,
+    new_user_stream_state,
+)
 from .utils import (
     calculate_position_size,
     calculate_stop_loss,
@@ -137,6 +142,7 @@ class TradingBot:
         self.daily_start_equity: Optional[float] = None
         self.recovery_required = False
         self.recovery_report: Optional[Dict[str, Any]] = None
+        self.binance_user_stream_state = new_user_stream_state()
         self.state_file = self._resolve_state_file()
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
@@ -232,6 +238,9 @@ class TradingBot:
             "emergency_stop_reason": str(getattr(self, "emergency_stop_reason", "")),
             "daily_risk_date": getattr(self, "daily_risk_date", None),
             "daily_start_equity": getattr(self, "daily_start_equity", None),
+            "binance_user_stream": getattr(
+                self, "binance_user_stream_state", new_user_stream_state()
+            ),
         }
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -270,6 +279,17 @@ class TradingBot:
             self.daily_risk_date = state.get("daily_risk_date")
             baseline = state.get("daily_start_equity")
             self.daily_start_equity = float(baseline) if baseline is not None else None
+            stream_state = state.get("binance_user_stream", {})
+            if not isinstance(stream_state, dict):
+                raise ValueError("Invalid persisted Binance user-stream state")
+            self.binance_user_stream_state = {
+                **new_user_stream_state(),
+                **stream_state,
+            }
+            was_connected = bool(self.binance_user_stream_state.get("connected"))
+            self.binance_user_stream_state["connected"] = False
+            if was_connected:
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
             if self.daily_start_equity is not None and (
                 not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
             ):
@@ -561,6 +581,14 @@ class TradingBot:
                     bool(self.recovery_report.get("complete"))
                     if self.recovery_report else False
                 ),
+                "binance_user_stream": {
+                    "connected": bool(self.binance_user_stream_state.get("connected")),
+                    "last_event_at": self.binance_user_stream_state.get("last_event_at"),
+                    "last_disconnect_at": self.binance_user_stream_state.get("last_disconnect_at"),
+                    "needs_rest_reconciliation": bool(
+                        self.binance_user_stream_state.get("needs_rest_reconciliation")
+                    ),
+                },
             }
 
     def inspect_recovery(self) -> Dict[str, Any]:
