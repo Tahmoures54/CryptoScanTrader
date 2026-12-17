@@ -780,12 +780,82 @@ class TradingBot:
                                 == normalize_market_symbol(symbol)
                                 if exchange_symbol else None
                             )
+                            child_orders = raw_status.get("child_order_statuses") or []
+                            child_ids = [
+                                str(item.get("order_id") or "")
+                                for item in child_orders
+                            ]
+                            child_statuses = [
+                                str(item.get("status") or "UNKNOWN").upper()
+                                for item in child_orders
+                            ]
+                            child_symbols_match = all(
+                                not item.get("symbol")
+                                or normalize_market_symbol(item.get("symbol"))
+                                == normalize_market_symbol(symbol)
+                                for item in child_orders
+                            )
+                            child_ids_valid = (
+                                len(child_orders) == 2
+                                and all(child_ids)
+                                and len(set(child_ids)) == 2
+                            )
+                            child_states_known = (
+                                child_ids_valid
+                                and all(
+                                    state in {
+                                        "NEW", "PARTIALLY_FILLED", "FILLED",
+                                        "CANCELED", "CANCELLED", "EXPIRED", "REJECTED",
+                                    }
+                                    for state in child_statuses
+                                )
+                                and not any(item.get("query_error") for item in child_orders)
+                            )
+                            terminal_states = {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED"}
+                            filled_indexes = [
+                                index for index, state in enumerate(child_statuses)
+                                if state == "FILLED"
+                            ]
+                            sibling_live_after_fill = any(
+                                state in {"NEW", "PARTIALLY_FILLED"}
+                                for index, state in enumerate(child_statuses)
+                                if filled_indexes and index not in filled_indexes
+                            )
+                            partial_fill = any(
+                                state == "PARTIALLY_FILLED" for state in child_statuses
+                            )
+                            completed_fill = (
+                                len(filled_indexes) == 1
+                                and all(
+                                    state == "FILLED" or state in terminal_states
+                                    for state in child_statuses
+                                )
+                            )
+                            children_active = (
+                                child_states_known
+                                and child_statuses == ["NEW", "NEW"]
+                            )
                             active = (
                                 returned_id == protection_id
                                 and list_status == "EXECUTING"
                                 and open_list_present is True
                                 and symbol_matches is not False
+                                and child_symbols_match
+                                and children_active
                             )
+                            execution_state = "unknown"
+                            if not child_states_known:
+                                execution_state = "child_state_unknown"
+                            elif sibling_live_after_fill:
+                                execution_state = "sibling_live_after_fill"
+                            elif completed_fill:
+                                execution_state = "completed_fill_pending_position_reconciliation"
+                            elif partial_fill:
+                                execution_state = "partial_fill_operator_review_required"
+                            elif children_active:
+                                execution_state = "both_children_open"
+                            elif all(state in terminal_states for state in child_statuses):
+                                execution_state = "both_children_terminal_without_fill"
                             protection_report.update({
                                 "returned_order_list_id": returned_id or None,
                                 "status": list_status,
@@ -794,6 +864,10 @@ class TradingBot:
                                 "present_in_open_oco_lists": open_list_present,
                                 "exchange_symbol": exchange_symbol,
                                 "symbol_matches": symbol_matches,
+                                "child_orders": child_orders,
+                                "child_order_ids_valid": child_ids_valid,
+                                "child_symbols_match": child_symbols_match,
+                                "execution_state": execution_state,
                                 "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
                             })
                             if returned_id != protection_id:
@@ -802,13 +876,29 @@ class TradingBot:
                                 errors.append(
                                     f"Recorded protective OCO for {symbol} is absent from the exchange open-list snapshot"
                                 )
-                            elif symbol_matches is False:
+                            elif symbol_matches is False or not child_symbols_match:
                                 errors.append(
                                     f"Protective OCO symbol mismatch for {symbol}: exchange returned {exchange_symbol}"
                                 )
+                            elif sibling_live_after_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} has a filled child while its sibling remains live"
+                                )
+                            elif completed_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} completed a fill; tracked position requires operator reconciliation"
+                                )
+                            elif partial_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} has a partial child fill; residual exposure requires operator review"
+                                )
+                            elif not child_states_known:
+                                errors.append(
+                                    f"Protective OCO child order states are incomplete or ambiguous for {symbol}"
+                                )
                             elif not active:
                                 errors.append(
-                                    f"Protective OCO for {symbol} is not confirmed active in both status and open-list snapshots (status={list_status})"
+                                    f"Protective OCO for {symbol} is not confirmed active in both list and child-order snapshots (status={list_status})"
                                 )
                         except Exception as exc:
                             protection_report["status"] = "query_failed"
