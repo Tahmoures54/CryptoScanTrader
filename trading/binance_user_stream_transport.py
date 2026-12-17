@@ -91,6 +91,7 @@ class BinanceSpotTestnetUserStream:
         self._connected = False
         self._active_request_id: Optional[str] = None
         self._subscribed = False
+        self._successful_subscriptions = 0
 
     @property
     def connected(self) -> bool:
@@ -140,6 +141,8 @@ class BinanceSpotTestnetUserStream:
         delay = self._backoff_initial
         while not self._stop_event.is_set():
             try:
+                with self._lock:
+                    successful_before = self._successful_subscriptions
                 factory = self._websocket_app_factory
                 if factory is None:
                     import websocket
@@ -156,6 +159,10 @@ class BinanceSpotTestnetUserStream:
                     self._subscribed = False
                     self._active_request_id = None
                 app.run_forever(ping_interval=20, ping_timeout=10)
+                with self._lock:
+                    authenticated_this_cycle = self._successful_subscriptions > successful_before
+                if authenticated_this_cycle:
+                    delay = self._backoff_initial
                 if not self._stop_event.is_set():
                     self._set_connected(False, "websocket_closed")
             except Exception as exc:
@@ -170,7 +177,13 @@ class BinanceSpotTestnetUserStream:
                 break
             delay = min(delay * 2.0, self._backoff_max)
 
+    def _is_active_socket(self, ws: Any) -> bool:
+        with self._lock:
+            return ws is self._app and not self._stop_event.is_set()
+
     def _on_open(self, ws: Any) -> None:
+        if not self._is_active_socket(ws):
+            return
         request = build_signed_subscription(
             self._api_key, self._api_secret, int(time.time() * 1000), self._recv_window
         )
@@ -180,6 +193,8 @@ class BinanceSpotTestnetUserStream:
         ws.send(json.dumps(request, separators=(",", ":"), ensure_ascii=True))
 
     def _on_message(self, ws: Any, message: str) -> None:
+        if not self._is_active_socket(ws):
+            return
         try:
             payload = json.loads(message)
         except (TypeError, ValueError):
@@ -201,10 +216,16 @@ class BinanceSpotTestnetUserStream:
                     pass
                 return
             with self._lock:
+                if ws is not self._app or self._stop_event.is_set():
+                    return
                 self._subscribed = True
+                self._successful_subscriptions += 1
             self._set_connected(True)
             return
 
+        with self._lock:
+            if ws is not self._app or not self._subscribed or self._stop_event.is_set():
+                return
         event = payload.get("event") if isinstance(payload.get("event"), dict) else payload
         if not isinstance(event, dict):
             return
@@ -233,9 +254,10 @@ class BinanceSpotTestnetUserStream:
                 pass
 
     def _on_error(self, ws: Any, error: Any) -> None:
-        # Never log credentials, request payloads, or signatures.
+        if not self._is_active_socket(ws):
+            return
         logger.warning("Binance Testnet user stream socket error: %s", type(error).__name__)
 
     def _on_close(self, ws: Any, close_status_code: Any, close_msg: Any) -> None:
-        if not self._stop_event.is_set():
+        if self._is_active_socket(ws):
             self._set_connected(False, "websocket_closed")
