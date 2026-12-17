@@ -116,4 +116,5 @@ def test_transport_authenticates_before_forwarding_events_and_stops_cleanly():
         assert events[0]["event"]["e"] == "outboundAccountPosition"
     finally:
         stream.stop()
-    assert stream.connected is True  # explicit stop does not masquerade as an exchange failure
+    assert stream.connected is False
+    assert disconnected_reasons == ["client_stopped"]
