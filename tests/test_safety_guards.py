@@ -19,6 +19,11 @@ def _stateful_bot(tmp_path):
     bot.current_balance = 250.0
     bot.total_pnl = 12.5
     bot.recovery_required = False
+    bot.config = SimpleNamespace(max_open_positions=3)
+    bot.emergency_stop = False
+    bot.emergency_stop_reason = ""
+    bot.daily_risk_date = None
+    bot.daily_start_equity = None
     return bot
 
 
