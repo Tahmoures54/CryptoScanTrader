@@ -62,3 +62,18 @@ If a credential was ever committed, deleting it from the latest source tree does
 ## License
 
 No license grant is currently included. All rights remain with the copyright holder unless a separate written license is provided.
+
+
+## Read-only Binance Spot Testnet preflight
+
+The operator preflight verifies the resolved CCXT API host is exactly `testnet.binance.vision`, then performs authenticated server-time and balance reads. It never submits, cancels, or modifies an order.
+
+Set dedicated Binance Spot Testnet credentials in the environment (do not put them in source control):
+
+```powershell
+$env:CRYPTOSCAN_BINANCE_TESTNET_API_KEY = "..."
+$env:CRYPTOSCAN_BINANCE_TESTNET_API_SECRET = "..."
+python scripts/binance_spot_testnet_preflight.py --acknowledge-testnet
+```
+
+The check exits without making authenticated requests if credentials are missing or if the configured API host is not the exact Binance Spot Testnet host. It does not prove order placement, OCO lifecycle, partial fills, or restart recovery; those require a separately controlled order-cycle test on a funded Testnet account. Never use production credentials.
