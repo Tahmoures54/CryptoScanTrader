@@ -51,6 +51,7 @@ def _bot(tmp_path, monkeypatch, fill_qty=1.0, status="closed", fill_price=101.0)
     bot.lock = threading.RLock()
     bot._order_submission_lock = threading.RLock()
     bot.state_file = tmp_path / "trading_state.json"
+    bot.trade_log_file = str(tmp_path / "trades.json")
     bot.current_balance = 1000.0
     bot.total_pnl = 0.0
     bot.emergency_stop = False
