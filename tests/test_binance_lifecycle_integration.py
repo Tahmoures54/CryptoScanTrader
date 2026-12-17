@@ -46,6 +46,7 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
         "status": "closed",
         "executed_qty": 0.02,
         "executed_price": 65000.0,
+        "fee": {"cost": 1.30, "currency": "USDT"},
     }
     exchange.place_protective_oco.return_value = {
         "order_list_id": "testnet-oco-001",
