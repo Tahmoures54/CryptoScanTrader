@@ -1,4 +1,10 @@
+import threading
+from types import SimpleNamespace
+
+import pytest
+
 from trading.binance_user_stream import ingest_user_stream_event, new_user_stream_state
+from trading.trader import TradingBot
 
 
 def test_server_shutdown_requires_rest_reconciliation():
@@ -12,3 +18,26 @@ def test_server_shutdown_requires_rest_reconciliation():
     assert state["connected"] is False
     assert state["needs_rest_reconciliation"] is True
     assert state["disconnect_reason"] == "exchange_serverShutdown"
+
+
+@pytest.mark.parametrize(
+    "stream_state",
+    [
+        {"connected": False, "needs_rest_reconciliation": False},
+        {"connected": True, "needs_rest_reconciliation": True},
+    ],
+)
+def test_binance_entry_is_blocked_without_healthy_reconciled_user_stream(stream_state):
+    bot = object.__new__(TradingBot)
+    bot.lock = threading.RLock()
+    bot._order_submission_lock = threading.RLock()
+    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.recovery_required = False
+    bot.binance_user_stream_state = stream_state
+    bot.positions = {}
+    bot.pending_orders = {}
+    bot.emergency_stop = False
+    bot.config.max_open_positions = 3
+
+    with pytest.raises(RuntimeError, match="user stream"):
+        bot._submit_order_with_intent("BTC/USDT", "buy", 0.001, "entry")
