@@ -226,6 +226,10 @@ class TradingBot:
             "pending_orders": self.pending_orders,
             "current_balance": self.current_balance,
             "total_pnl": self.total_pnl,
+            "emergency_stop": bool(getattr(self, "emergency_stop", False)),
+            "emergency_stop_reason": str(getattr(self, "emergency_stop_reason", "")),
+            "daily_risk_date": getattr(self, "daily_risk_date", None),
+            "daily_start_equity": getattr(self, "daily_start_equity", None),
         }
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -259,6 +263,15 @@ class TradingBot:
                     order["expires_at"] = datetime.fromisoformat(expires)
             self.current_balance = float(state.get("current_balance", 0.0))
             self.total_pnl = float(state.get("total_pnl", 0.0))
+            self.emergency_stop = bool(state.get("emergency_stop", False))
+            self.emergency_stop_reason = str(state.get("emergency_stop_reason", ""))
+            self.daily_risk_date = state.get("daily_risk_date")
+            baseline = state.get("daily_start_equity")
+            self.daily_start_equity = float(baseline) if baseline is not None else None
+            if self.daily_start_equity is not None and (
+                not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
+            ):
+                raise ValueError("Invalid persisted daily equity baseline")
             self.recovery_required = bool(self.positions or self.pending_orders)
             if self.recovery_required:
                 logger.critical(
@@ -1089,12 +1102,13 @@ class TradingBot:
 
         sl  = order["stop_loss_price"]
         tp  = order["take_profit_price"]
+        actual_stop_pct = abs(float(current_price) - float(sl)) / float(current_price) * 100.0
         qty = calculate_position_size(
             symbol            = order["symbol"],
             entry_price       = current_price,
             balance           = balance,
             risk_percent      = self.config.risk_per_trade,
-            stop_loss_percent = self.config.stop_loss_percent,
+            stop_loss_percent = actual_stop_pct,
             mode              = getattr(self.config, "position_size_mode", "risk_percent"),
             fixed_amount      = getattr(self.config, "fixed_position_quote", 100.0),
         )
@@ -1442,12 +1456,13 @@ class TradingBot:
 
         sl  = calculate_stop_loss(entry_price,  self.config.stop_loss_percent,  side)
         tp  = calculate_take_profit(entry_price, self.config.take_profit_percent, side)
+        actual_stop_pct = abs(float(entry_price) - float(sl)) / float(entry_price) * 100.0
         qty = calculate_position_size(
             symbol            = symbol,
             entry_price       = entry_price,
             balance           = balance,
             risk_percent      = self.config.risk_per_trade,
-            stop_loss_percent = self.config.stop_loss_percent,
+            stop_loss_percent = actual_stop_pct,
             mode              = getattr(self.config, "position_size_mode", "risk_percent"),
             fixed_amount      = getattr(self.config, "fixed_position_quote", 100.0),
         )
