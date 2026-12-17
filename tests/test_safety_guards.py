@@ -12,12 +12,18 @@ from trading.trader import TradingBot
 def _stateful_bot(tmp_path):
     bot = object.__new__(TradingBot)
     bot.lock = threading.RLock()
+    bot._order_submission_lock = threading.RLock()
     bot.state_file = Path(tmp_path) / "trading_state.json"
     bot.positions = {}
     bot.pending_orders = {}
     bot.current_balance = 250.0
     bot.total_pnl = 12.5
     bot.recovery_required = False
+    bot.config = SimpleNamespace(max_open_positions=3)
+    bot.emergency_stop = False
+    bot.emergency_stop_reason = ""
+    bot.daily_risk_date = None
+    bot.daily_start_equity = None
     return bot
 
 
@@ -248,7 +254,11 @@ def test_recovery_report_does_not_infer_position_ownership_from_balance(tmp_path
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
-    bot.exchange.get_balances.return_value = {"BTC": 0.1}
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.1},
+        "used": {},
+        "total": {"BTC": 0.1},
+    }
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.return_value = []
 
@@ -395,3 +405,329 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     assert bot.recovery_required is True
     bot.exchange.place_order.assert_not_called()
     assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
+
+
+def test_daily_equity_includes_tracked_spot_holdings(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 900.0
+    bot.exchange.get_ticker.return_value = {"last": 100.0}
+    bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        max_drawdown_percent=5.0,
+        trading_fee_pct=0.1,
+    )
+    bot.daily_risk_date = __import__("datetime").datetime.now().date().isoformat()
+    bot.daily_start_equity = 1000.0
+
+    assert bot._check_daily_drawdown() is False
+    assert bot.emergency_stop is False
+
+
+def test_daily_loss_limit_persists_emergency_stop(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 700.0
+    bot.exchange.get_ticker.return_value = {"last": 100.0}
+    bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        max_drawdown_percent=10.0,
+        trading_fee_pct=0.1,
+    )
+    bot.daily_risk_date = __import__("datetime").datetime.now().date().isoformat()
+    bot.daily_start_equity = 1000.0
+
+    assert bot._check_daily_drawdown() is True
+    assert bot.emergency_stop is True
+    assert bot.emergency_stop_reason == "daily_loss_limit"
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+    assert restored.emergency_stop is True
+    assert restored.emergency_stop_reason == "daily_loss_limit"
+
+
+def test_emergency_stop_blocks_entries_but_allows_exit_orders(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(max_open_positions=3)
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-1",
+        "status": "closed",
+        "executed_qty": 0.1,
+        "executed_price": 100.0,
+    }
+    bot.emergency_stop_trading("operator")
+
+    with pytest.raises(RuntimeError, match="Emergency stop"):
+        bot._submit_order_with_intent("ETH/USDT", "buy", 0.1, "entry")
+    assert bot.exchange.place_order.call_count == 0
+
+    result, _ = bot._submit_order_with_intent("BTC/USDT", "sell", 0.1, "close")
+    assert result["order_id"] == "exit-1"
+    assert bot.exchange.place_order.call_count == 1
+
+
+def test_order_boundary_enforces_maximum_positions(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(max_open_positions=1)
+    bot.exchange = Mock()
+
+    bot.positions = {"BTC/USDT": {"quantity": 0.1, "side": "long"}}
+    with pytest.raises(RuntimeError, match="Maximum open-position limit"):
+        bot._submit_order_with_intent("ETH/USDT", "buy", 0.1, "entry")
+
+    bot.exchange.place_order.assert_not_called()
+
+
+def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-partial",
+        "status": "closed",
+        "executed_qty": 0.01,
+        "executed_price": 65000.0,
+    }
+    bot.exchange.place_protective_oco.return_value = {
+        "order_list_id": "98766",
+        "client_order_id": "cs-oco-residual",
+        "status": "EXECUTING",
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+            "trade_id": "trade-partial",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    position = bot.positions["BTC/USDT"]
+    assert position["quantity"] == pytest.approx(0.01)
+    assert position["protection_status"] == "active"
+    assert position["protection_order_list_id"] == "98766"
+    assert bot.exchange.place_protective_oco.call_args.kwargs["quantity"] == pytest.approx(0.01)
+    assert bot.recovery_required is True
+    assert any(item.get("status") == "partial_close_review" for item in bot.pending_orders.values())
+
+
+def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-open",
+        "status": "open",
+        "executed_qty": 0.01,
+        "executed_price": 65000.0,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.01)
+    assert bot.positions["BTC/USDT"]["protection_status"] == "residual_unprotected_close_nonterminal"
+    bot.exchange.place_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_emergency_stop_does_not_block_real_position_exit_path(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-exit",
+        "status": "closed",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+    bot.emergency_stop_trading("operator")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="stop_loss")
+
+    assert "BTC/USDT" not in bot.positions
+    bot.exchange.cancel_protective_oco.assert_called_once_with("BTC/USDT", "98765")
+    bot.exchange.place_order.assert_called_once()
+    assert bot.emergency_stop is True
+
+
+def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT", exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.005, "USDT": 100.0},
+        "used": {"BTC": 0.015, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 100.0},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "listOrderStatus": "EXECUTING"}
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+
+    report = bot.inspect_recovery()
+
+    position = report["positions"][0]
+    assert report["complete"] is True
+    assert position["exchange_free_base_balance"] == pytest.approx(0.005)
+    assert position["exchange_locked_base_balance"] == pytest.approx(0.015)
+    assert position["exchange_total_base_balance"] == pytest.approx(0.02)
+    assert position["protective_oco"]["verified"] is True
+    assert position["protective_oco"]["status"] == "EXECUTING"
+    assert report["automatic_clear"] is False
+    assert bot.recovery_required is True
+
+
+def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.side_effect = TimeoutError("close response lost")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+
+    bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.recovery_required is True
+    assert bot.positions["BTC/USDT"]["protection_status"] == "close_submission_unknown"
+    assert "protection_order_list_id" not in bot.positions["BTC/USDT"]
+    assert any(item["status"] == "submission_unknown" for item in bot.pending_orders.values())
+
+
+def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "protection_order_list_id": "98765",
+            "protection_status": "active",
+        }
+    }
+    bot._persist_state()
+
+    restored = _stateful_bot(tmp_path)
+    restored.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    restored._load_persistent_state()
+    restored.exchange = Mock()
+    restored.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.0, "USDT": 100.0},
+        "used": {},
+        "total": {"BTC": 0.0, "USDT": 100.0},
+    }
+    restored.exchange.get_open_orders.return_value = []
+    restored.exchange.get_order_history.return_value = []
+    restored.exchange.get_open_protective_ocos.return_value = []
+    restored.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "ALL_DONE",
+        "orders": [],
+    }
+
+    inactive_report = restored.inspect_recovery()
+
+    assert inactive_report["complete"] is False
+    assert inactive_report["positions"][0]["protective_oco"]["verified"] is True
+    assert inactive_report["positions"][0]["protective_oco"]["active"] is False
+    assert restored.recovery_required is True
+
+    restored.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+    active_report = restored.inspect_recovery()
+
+    assert active_report["complete"] is True
+    assert active_report["positions"][0]["protective_oco"]["active"] is True
+    assert active_report["automatic_clear"] is False
+    assert restored.recovery_required is True
+
+
+def test_binance_entry_does_not_mark_inactive_oco_as_protected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.place_protective_oco.return_value = {
+        "order_list_id": "98765",
+        "client_order_id": "cs-oco-test",
+        "status": "ALL_DONE",
+    }
+    position = {
+        "quantity": 0.02,
+        "stop_loss": 62000.0,
+        "take_profit": 70000.0,
+    }
+
+    with pytest.raises(RuntimeError, match="not confirmed active"):
+        bot._install_exchange_protection("BTC/USDT", position)
+
+    assert bot.recovery_required is True
+    assert position["protection_status"] == "unknown"
+    assert "protection_order_list_id" not in position
+    assert any(
+        item["status"] == "protection_submission_unknown"
+        for item in bot.pending_orders.values()
+    )

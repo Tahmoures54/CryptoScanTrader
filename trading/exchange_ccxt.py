@@ -392,34 +392,45 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Balances (improved)
     # ------------------------------------------------------------------
-    def get_balances(self) -> Dict[str, float]:
-        """
-        Retrieve available (free) balances for all assets.
-        Falls back to total balance only if free is completely missing.
-        """
-        try:
-            b = self._call(self.exchange.fetch_balance)
-        except Exception:
-            b = self._call(self.exchange.fetch_balance, {})
-
-        free = b.get("free")
-        if free is None or not isinstance(free, dict):
-            # Use total as last resort
-            total = b.get("total") or {}
-            logger.warning("No 'free' balance found; using 'total' (may include locked funds)")
-            balance_source = total
-        else:
-            balance_source = free
-
-        out: Dict[str, float] = {}
-        for asset, amount in balance_source.items():
+    @staticmethod
+    def _normalize_balance_map(values: Any) -> Dict[str, float]:
+        normalized: Dict[str, float] = {}
+        if not isinstance(values, dict):
+            return normalized
+        for asset, amount in values.items():
             if amount is None:
                 continue
             try:
-                out[str(asset).upper()] = float(amount)
-            except Exception:
+                value = float(amount)
+                if value >= 0 and value == value and value not in (float("inf"), float("-inf")):
+                    normalized[str(asset).upper()] = value
+            except (TypeError, ValueError):
                 continue
-        return out
+        return normalized
+
+    def get_balance_snapshot(self) -> Dict[str, Dict[str, float]]:
+        """Return free, used and total balances for safe read-only reconciliation."""
+        try:
+            raw = self._call(self.exchange.fetch_balance)
+        except Exception:
+            raw = self._call(self.exchange.fetch_balance, {})
+        if not isinstance(raw, dict):
+            raise RuntimeError("Exchange returned an invalid account-balance payload.")
+        free = self._normalize_balance_map(raw.get("free"))
+        used = self._normalize_balance_map(raw.get("used"))
+        total = self._normalize_balance_map(raw.get("total"))
+        if not total:
+            # Some CCXT adapters omit total while providing free and used.
+            assets = set(free) | set(used)
+            total = {asset: free.get(asset, 0.0) + used.get(asset, 0.0) for asset in assets}
+        if not free and not used and not total:
+            raise RuntimeError("Exchange returned no usable account-balance fields.")
+        return {"free": free, "used": used, "total": total}
+
+    def get_balances(self) -> Dict[str, float]:
+        """Return available free balances, preserving the ExchangeBase contract."""
+        snapshot = self.get_balance_snapshot()
+        return snapshot["free"] or snapshot["total"]
 
     def get_balance(self, currency: str) -> float:
         c = (currency or "").strip().upper()
@@ -498,6 +509,15 @@ class CCXTClient(ExchangeBase):
         )
         return self._parse_order(raw)
 
+    def _require_binance_spot_testnet(self) -> None:
+        """Fail closed for every native OCO endpoint outside Binance Spot Testnet."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        if not getattr(self, "_sandbox_enabled", False):
+            raise RuntimeError(
+                "Binance OCO endpoints are restricted to an explicitly enabled Testnet."
+            )
+
     def place_protective_oco(
         self,
         symbol: str,
@@ -511,8 +531,7 @@ class CCXTClient(ExchangeBase):
         The request is deliberately sent once; an ambiguous network result must
         be reconciled, never retried as a second order list.
         """
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         if not getattr(self, "_sandbox_enabled", False):
             raise RuntimeError(
                 "Binance OCO submission is restricted to an explicitly enabled Testnet "
@@ -566,8 +585,7 @@ class CCXTClient(ExchangeBase):
 
     def cancel_protective_oco(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
         """Cancel a Binance Spot OCO list; never retry an ambiguous cancel."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         formatted = self.resolve_symbol(symbol)
         market_id = str(self.exchange.market(formatted).get("id") or "")
         if not market_id or not str(order_list_id).strip():
@@ -580,8 +598,7 @@ class CCXTClient(ExchangeBase):
 
     def get_protective_oco_status(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
         """Fetch one Binance OCO list by its durable exchange order-list ID."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         formatted = self.resolve_symbol(symbol)
         market_id = str(self.exchange.market(formatted).get("id") or "")
         if not market_id or not str(order_list_id).strip():
@@ -596,8 +613,7 @@ class CCXTClient(ExchangeBase):
 
     def get_open_protective_ocos(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Read Binance's open OCO lists for recovery; failures are not treated as empty."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         params: Dict[str, Any] = {}
         if symbol:
             formatted = self.resolve_symbol(symbol)
