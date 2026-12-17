@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Optional, Tuple
 
 
-TERMINAL_ORDER_STATES = {"FILLED", "CANCELED", "EXPIRED", "REJECTED"}
+TERMINAL_ORDER_STATES = {"FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED"}
 TERMINAL_LIST_STATES = {"ALL_DONE"}
 
 
@@ -108,7 +108,7 @@ def ingest_user_stream_event(
         status = str(event.get("X") or "UNKNOWN").upper()
         execution_type = str(event.get("x") or "UNKNOWN").upper()
         cumulative = _number(event.get("z"))
-        if not symbol or order_id is None or not status or cumulative is None:
+        if not symbol or order_id is None or not status or cumulative is None or event_time <= 0:
             state["last_error"] = "malformed_execution_report"
             return state, {
                 "accepted": False, "event_type": event_type,
@@ -158,6 +158,11 @@ def ingest_user_stream_event(
             "conflict": conflict,
         }
         state["orders"][key] = record
+        if len(state["orders"]) > 2000:
+            state["orders"] = dict(sorted(
+                state["orders"].items(),
+                key=lambda item: int(item[1].get("transaction_time") or 0),
+            )[-2000:])
         if list_id is not None:
             return state, {
                 "accepted": True, "event_type": event_type,
@@ -172,7 +177,7 @@ def ingest_user_stream_event(
     if event_type == "listStatus":
         symbol = str(event.get("s") or "").upper()
         list_id = event.get("g")
-        if not symbol or list_id is None:
+        if not symbol or list_id is None or event_time <= 0:
             return state, {
                 "accepted": False, "event_type": event_type,
                 "reason": "missing_order_list_identity",
@@ -207,6 +212,11 @@ def ingest_user_stream_event(
             "event_id": event_id,
             "conflict": conflict,
         }
+        if len(state["order_lists"]) > 1000:
+            state["order_lists"] = dict(sorted(
+                state["order_lists"].items(),
+                key=lambda item: int(item[1].get("transaction_time") or 0),
+            )[-1000:])
         return state, {
             "accepted": True, "event_type": event_type,
             "order_list_key": key, "order_list_id": list_id,
