@@ -205,3 +205,33 @@ def test_ccxt_recovers_missing_order_fee_from_matching_trades():
         {"cost": 0.00001, "currency": "BTC"},
     ]
     client.exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
+
+
+def test_confirmed_native_oco_exit_records_net_pnl_from_actual_fees(tmp_path):
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long", "quantity": 1.0, "entry_price": 100.0,
+            "entry_fee_quote": 0.10, "trade_id": "oco-fee",
+        }
+    }
+    bot.pending_orders = {
+        "oco-1": {"kind": "binance_spot_oco", "symbol": "BTC/USDT"}
+    }
+    bot.lock = __import__("threading").RLock()
+    bot.total_pnl = 0.0
+    bot.recovery_required = True
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+    bot._persist_state = Mock()
+
+    with patch.object(trader_module, "log_trade"):
+        bot._finalize_exchange_protective_fill(
+            "BTC/USDT", bot.positions["BTC/USDT"], 1.0, 110.0,
+            {"cost": 0.11, "currency": "USDT"},
+        )
+
+    assert bot.total_pnl == pytest.approx(9.79)
+    assert bot.positions == {}
+    assert bot.pending_orders == {}
+    assert bot.recovery_required is False
