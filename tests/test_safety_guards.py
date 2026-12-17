@@ -1004,3 +1004,79 @@ def test_recovery_marks_partial_oco_child_fill_as_ambiguous_exposure(tmp_path):
     assert any("partial child fill" in error for error in report["errors"])
     bot.exchange.cancel_protective_oco.assert_not_called()
     assert bot.recovery_required is True
+
+
+def test_tracked_oco_stream_event_blocks_trading_until_rest_reconciliation(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(
+        max_open_positions=3, exchange="binance", testnet=True
+    )
+    bot.binance_user_stream_state = {
+        "connected": False,
+        "last_event_at": None,
+        "last_event_time": None,
+        "last_disconnect_at": None,
+        "disconnect_reason": None,
+        "needs_rest_reconciliation": False,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "last_error": None,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.01,
+            "protection_order_list_id": "987",
+            "protection_status": "active",
+        }
+    }
+    event = {
+        "e": "listStatus",
+        "E": 1700000000100,
+        "T": 1700000000100,
+        "s": "BTCUSDT",
+        "g": 987,
+        "c": "OCO",
+        "l": "EXEC_STARTED",
+        "L": "EXECUTING",
+        "O": [{"s": "BTCUSDT", "i": 101}, {"s": "BTCUSDT", "i": 102}],
+    }
+
+    result = bot.handle_binance_user_stream_event(event)
+
+    assert result["accepted"] is True
+    assert result["recovery_required"] is True
+    assert bot.recovery_required is True
+    assert bot.positions["BTC/USDT"]["quantity"] == 0.01
+    assert bot.positions["BTC/USDT"]["protection_status"] == (
+        "stream_event_pending_rest_reconciliation"
+    )
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
+def test_user_stream_disconnect_with_exposure_sets_recovery_lock(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "needs_rest_reconciliation": False,
+    }
+    bot.positions = {"BTC/USDT": {"quantity": 0.01}}
+
+    bot.mark_binance_user_stream_disconnected("network_lost")
+
+    assert bot.binance_user_stream_state["connected"] is False
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert bot.recovery_required is True
+
+
+def test_user_stream_event_handler_rejects_non_testnet_exchange(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", testnet=False)
+    bot.binance_user_stream_state = {}
+
+    with pytest.raises(RuntimeError, match="Spot Testnet"):
+        bot.handle_binance_user_stream_event({"e": "listStatus"})
