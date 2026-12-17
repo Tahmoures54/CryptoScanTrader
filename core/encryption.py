@@ -23,6 +23,7 @@ import os
 import platform
 import socket
 import subprocess
+import tempfile
 import uuid
 from functools import lru_cache
 from typing import Any, Dict, Optional, Tuple
@@ -99,43 +100,66 @@ def _unset_win_readonly(path: str) -> None:
 # ══════════════════════════════════════════════════════════════
 
 def _load_or_create_key_file(key_path: str) -> bytes:
-    """
-    کلید Fernet را از فایل می‌خواند.
-    اگر فایل وجود نداشته باشد، یک کلید جدید می‌سازد و ذخیره می‌کند.
+    """Load an existing Fernet key or create it once.
 
-    Parameters
-    ----------
-    key_path:
-        مسیر کامل فایل کلید.
-
-    Returns
-    -------
-    bytes کلید Fernet (44 بایت base64-urlsafe).
+    An existing but invalid/unreadable key is an integrity failure. Never
+    replace it automatically: doing so can make previously encrypted data
+    permanently unreadable while disguising the underlying problem.
     """
-    os.makedirs(os.path.dirname(key_path), exist_ok=True)
+    directory = os.path.dirname(key_path) or "."
+    os.makedirs(directory, exist_ok=True)
+
+    def read_existing() -> bytes:
+        try:
+            with open(key_path, "rb") as key_file:
+                existing_key = key_file.read().strip()
+        except OSError as exc:
+            raise RuntimeError(
+                f"Cannot read existing encryption key file: {key_path}"
+            ) from exc
+        try:
+            Fernet(existing_key)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Existing encryption key file is invalid; refusing to replace it: {key_path}"
+            ) from exc
+        return existing_key
 
     if os.path.exists(key_path):
-        _unset_win_readonly(key_path)
-        try:
-            with open(key_path, "rb") as f:
-                key = f.read().strip()
-            if len(key) >= 44:     # حداقل اندازه کلید Fernet
-                return key
-            logger.warning("Key file %s is corrupted. Regenerating.", key_path)
-        except OSError as exc:
-            logger.error("Cannot read key file %s: %s", key_path, exc)
+        return read_existing()
 
-    # ساخت کلید جدید
-    key = Fernet.generate_key()
+    new_key = Fernet.generate_key()
+    fd, temp_path = tempfile.mkstemp(prefix=".key-", dir=directory)
     try:
-        with open(key_path, "wb") as f:
-            f.write(key)
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as key_file:
+            key_file.write(new_key)
+            key_file.flush()
+            os.fsync(key_file.fileno())
+        # Atomic creation: never overwrite a key created by another process.
+        try:
+            os.link(temp_path, key_path)
+            created = True
+        except FileExistsError:
+            created = False
+        if not created:
+            return read_existing()
+        if os.name == "posix":
+            os.chmod(key_path, 0o600)
         _set_win_protected(key_path)
         logger.debug("Created new key file: %s", key_path)
+        return new_key
     except OSError as exc:
-        logger.error("Cannot write key file %s: %s", key_path, exc)
-
-    return key
+        raise RuntimeError(
+            f"Cannot safely create encryption key file: {key_path}"
+        ) from exc
+    finally:
+        try:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        except OSError:
+            logger.warning("Could not remove temporary key file: %s", temp_path)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -165,17 +189,33 @@ def _read_stored_device_id() -> Optional[str]:
 
 
 def _save_device_id(device_id: str) -> None:
-    """device_id را روی دیسک ذخیره می‌کند."""
+    """Persist the stable device ID atomically with restrictive permissions."""
     path = _stable_device_id_path()
+    directory = os.path.dirname(path) or "."
+    temp_path = None
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        _unset_win_readonly(path)
-        with open(path, "w", encoding="ascii") as f:
-            f.write(device_id)
+        os.makedirs(directory, exist_ok=True)
+        fd, temp_path = tempfile.mkstemp(prefix=".device-id-", dir=directory)
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as device_file:
+            device_file.write(device_id)
+            device_file.flush()
+            os.fsync(device_file.fileno())
+        os.replace(temp_path, path)
+        temp_path = None
+        if os.name == "posix":
+            os.chmod(path, 0o600)
         _set_win_protected(path)
         logger.debug("Device ID saved to %s", path)
     except OSError as exc:
         logger.warning("Cannot save device_id: %s", exc)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 
 
 def _collect_hardware_parts() -> list[str]:
