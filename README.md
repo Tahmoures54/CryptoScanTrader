@@ -78,3 +78,13 @@ python scripts/binance_spot_testnet_preflight.py --acknowledge-testnet
 ```
 
 The check exits without making authenticated requests if credentials are missing or if the configured API host is not the exact Binance Spot Testnet host. It does not prove order placement, OCO lifecycle, partial fills, or restart recovery; those require a separately controlled order-cycle test on a funded Testnet account. Never use production credentials.
+
+### Read-only WebSocket User Data Stream smoke test
+
+After the REST preflight succeeds, verify the authenticated WebSocket subscription without placing an order:
+
+```powershell
+python scripts/binance_spot_testnet_stream_smoke.py --acknowledge-testnet
+```
+
+The command uses the same dedicated Testnet environment variables, connects only to the Spot Testnet WebSocket API, and exits after Binance acknowledges the signed User Data Stream subscription. It does not require an account event to occur and does not submit, cancel, or modify orders. A successful subscription acknowledgement verifies connectivity/authentication only; it does not prove order lifecycle or recovery behavior. Never use production credentials.
