@@ -653,3 +653,54 @@ def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
     assert bot.positions["BTC/USDT"]["protection_status"] == "close_submission_unknown"
     assert "protection_order_list_id" not in bot.positions["BTC/USDT"]
     assert any(item["status"] == "submission_unknown" for item in bot.pending_orders.values())
+
+
+def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "protection_order_list_id": "98765",
+            "protection_status": "active",
+        }
+    }
+    bot._persist_state()
+
+    restored = _stateful_bot(tmp_path)
+    restored.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    restored._load_persistent_state()
+    restored.exchange = Mock()
+    restored.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.0, "USDT": 100.0},
+        "used": {},
+        "total": {"BTC": 0.0, "USDT": 100.0},
+    }
+    restored.exchange.get_open_orders.return_value = []
+    restored.exchange.get_order_history.return_value = []
+    restored.exchange.get_open_protective_ocos.return_value = []
+    restored.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "ALL_DONE",
+        "orders": [],
+    }
+
+    inactive_report = restored.inspect_recovery()
+
+    assert inactive_report["complete"] is False
+    assert inactive_report["positions"][0]["protective_oco"]["verified"] is True
+    assert inactive_report["positions"][0]["protective_oco"]["active"] is False
+    assert restored.recovery_required is True
+
+    restored.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+    active_report = restored.inspect_recovery()
+
+    assert active_report["complete"] is True
+    assert active_report["positions"][0]["protective_oco"]["active"] is True
+    assert active_report["automatic_clear"] is False
+    assert restored.recovery_required is True
