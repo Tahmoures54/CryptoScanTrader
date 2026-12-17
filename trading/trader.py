@@ -806,19 +806,82 @@ class TradingBot:
                     break
                 time.sleep(1)
 
+    def _calculate_account_equity(self) -> float:
+        """Estimate Spot equity from quote cash plus tracked positions at mark price."""
+        if not self.exchange:
+            raise RuntimeError("Exchange unavailable; account equity cannot be verified.")
+        quote_balance = float(self.exchange.get_balance(self.config.quote_currency))
+        if not is_valid_number(quote_balance) or quote_balance < 0:
+            raise ValueError("Invalid quote-currency balance.")
+        equity = quote_balance
+        fee_rate = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+        for symbol, position in self.positions.items():
+            quantity = float(position.get("quantity", 0.0))
+            if not is_valid_number(quantity) or quantity <= 0:
+                raise ValueError("Invalid tracked quantity for " + symbol + ".")
+            ticker = self.exchange.get_ticker(symbol)
+            price = float(ticker.get("last") or ticker.get("close") or 0.0)
+            if not is_valid_number(price) or price <= 0:
+                raise ValueError("Cannot value tracked position " + symbol + ".")
+            equity += quantity * price * (1.0 - fee_rate)
+        if not is_valid_number(equity) or equity <= 0:
+            raise ValueError("Account equity is not finite and positive.")
+        return equity
+
+    def emergency_stop_trading(self, reason: str = "operator") -> None:
+        """Persistently block new entries while keeping position exits enabled."""
+        with self.lock:
+            self.emergency_stop = True
+            self.emergency_stop_reason = str(reason or "operator")[:200]
+            for key, order in list(self.pending_orders.items()):
+                if order.get("expires_at") is not None:
+                    self.pending_orders.pop(key, None)
+            self._persist_state()
+        logger.critical(
+            "EMERGENCY STOP active (%s). New entries are disabled; existing positions remain managed.",
+            self.emergency_stop_reason,
+        )
+
+    def reset_emergency_stop(self) -> None:
+        """Explicit operator reset; unresolved exchange state cannot be bypassed."""
+        with self.lock:
+            if self.recovery_required:
+                raise RuntimeError("Cannot reset emergency stop while exchange recovery is required.")
+            self.emergency_stop = False
+            self.emergency_stop_reason = ""
+            self._persist_state()
+
     def _check_daily_drawdown(self) -> bool:
         max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
-        if self.starting_balance > 0:
-            dd_pct = (
-                (self.starting_balance - self.current_balance)
-                / self.starting_balance * 100
-            )
+        if not is_valid_number(max_dd) or max_dd <= 0:
+            self.emergency_stop_trading("invalid_daily_loss_limit")
+            return True
+        try:
+            today = datetime.now().date().isoformat()
+            equity = self._calculate_account_equity()
+            if (
+                getattr(self, "daily_risk_date", None) != today
+                or not is_valid_number(getattr(self, "daily_start_equity", None))
+                or self.daily_start_equity <= 0
+            ):
+                with self.lock:
+                    self.daily_risk_date = today
+                    self.daily_start_equity = equity
+                    self._persist_state()
+            baseline = float(self.daily_start_equity)
+            dd_pct = max(0.0, (baseline - equity) / baseline * 100.0)
             if dd_pct >= max_dd:
                 logger.critical(
-                    "🛑 CIRCUIT BREAKER: drawdown %.2f%% >= %.2f%%", dd_pct, max_dd
+                    "DAILY LOSS LIMIT reached: %.2f%% >= %.2f%% (equity %.8f; baseline %.8f).",
+                    dd_pct, max_dd, equity, baseline,
                 )
+                self.emergency_stop_trading("daily_loss_limit")
                 return True
-        return False
+            return bool(getattr(self, "emergency_stop", False))
+        except Exception as exc:
+            logger.critical("Daily risk check failed closed: %s", exc)
+            self.emergency_stop_trading("daily_equity_unavailable")
+            return True
 
     # ──────────────────────────────────────────────────────────────────
     # Position Management
