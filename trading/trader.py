@@ -40,6 +40,7 @@ from .binance_user_stream import (
     mark_user_stream_disconnected,
     new_user_stream_state,
 )
+from .binance_user_stream_transport import BinanceSpotTestnetUserStream
 from .utils import (
     calculate_position_size,
     calculate_stop_loss,
@@ -143,6 +144,7 @@ class TradingBot:
         self.recovery_required = False
         self.recovery_report: Optional[Dict[str, Any]] = None
         self.binance_user_stream_state = new_user_stream_state()
+        self._binance_user_stream_client = None
         self.state_file = self._resolve_state_file()
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
@@ -330,6 +332,16 @@ class TradingBot:
         intent_key = f"{intent}-intent-{client_order_id}"
         with self.lock:
             if side.lower() == "buy":
+                if (
+                    str(getattr(self.config, "exchange", "")).lower() == "binance"
+                    and bool(getattr(self.config, "testnet", False))
+                    and not bool(
+                        getattr(self, "binance_user_stream_state", {}).get("connected", False)
+                    )
+                ):
+                    raise RuntimeError(
+                        "Binance Spot Testnet user stream is not authenticated; new entries are disabled."
+                    )
                 if self.recovery_required:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if getattr(self, "emergency_stop", False):
@@ -529,6 +541,22 @@ class TradingBot:
                 return
             self._stop_event.clear()
             self.running = True
+            if (
+                str(getattr(self.config, "exchange", "")).lower() == "binance"
+                and bool(getattr(self.config, "testnet", False))
+            ):
+                if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
+                    self.running = False
+                    raise RuntimeError("Binance Spot Testnet user stream requires API credentials.")
+                if self._binance_user_stream_client is None:
+                    self._binance_user_stream_client = BinanceSpotTestnetUserStream(
+                        api_key=self.config.api_key,
+                        api_secret=self.config.api_secret,
+                        on_event=self.handle_binance_user_stream_event,
+                        on_connected=self.mark_binance_user_stream_connected,
+                        on_disconnected=self.mark_binance_user_stream_disconnected,
+                    )
+                self._binance_user_stream_client.start()
             self.thread  = threading.Thread(
                 target=self._run_loop_guarded,
                 daemon=True,
@@ -539,16 +567,21 @@ class TradingBot:
 
     def stop(self) -> None:
         with self.lock:
-            if not self.running:
-                return
+            was_running = self.running
             self.running = False
             self._stop_event.set()
+            stream_client = self._binance_user_stream_client
+            self._binance_user_stream_client = None
+        if stream_client is not None:
+            stream_client.stop(timeout=5)
         if (
             self.thread
             and self.thread.is_alive()
             and self.thread != threading.current_thread()
         ):
             self.thread.join(timeout=10)
+        if not was_running and stream_client is None:
+            return
         # Never discard exchange-related state on stop. Positions may still be
         # open on the exchange; clearing this cache would make them invisible.
         with self.lock:
@@ -629,9 +662,9 @@ class TradingBot:
             return result
 
         event_type = result.get("event_type")
-        if event_type == "eventStreamTerminated":
+        if event_type in {"eventStreamTerminated", "serverShutdown"}:
             self.mark_binance_user_stream_disconnected(
-                "exchange_event_stream_terminated"
+                "exchange_" + str(event_type)
             )
             return result
 
