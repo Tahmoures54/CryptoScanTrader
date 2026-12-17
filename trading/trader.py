@@ -332,6 +332,8 @@ class TradingBot:
         intent_key = f"{intent}-intent-{client_order_id}"
         with self.lock:
             if side.lower() == "buy":
+                if self.recovery_required:
+                    raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if (
                     str(getattr(self.config, "exchange", "")).lower() == "binance"
                     and bool(getattr(self.config, "testnet", False))
@@ -347,10 +349,8 @@ class TradingBot:
                     )
                 ):
                     raise RuntimeError(
-                        "Binance Spot Testnet user stream is not authenticated; new entries are disabled."
+                        "Binance Spot Testnet user stream is not authenticated or requires REST reconciliation; new entries are disabled."
                     )
-                if self.recovery_required:
-                    raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if getattr(self, "emergency_stop", False):
                     raise RuntimeError("Emergency stop is active; new entries are disabled.")
                 if symbol in self.positions:
