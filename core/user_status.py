@@ -371,8 +371,10 @@ def is_premium_active(
     device_id: Optional[str] = None,
     status: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    st = status if status is not None else load_user_status(device_id)
-    return st.get("plan", "free") != "free"
+    # A desktop-local plan field is never authoritative. Premium is denied
+    # until a central service issues and the client verifies a signed entitlement.
+    # This intentionally fails closed even if user_status.enc is edited locally.
+    return False
 
 def has_bot_access(
     device_id: Optional[str] = None,
@@ -602,93 +604,22 @@ def verify_usdt_transaction(
     fetch_func: Optional[Callable] = None,
     device_id: Optional[str] = None,
 ) -> Tuple[bool, str]:
+    """Fail closed: a desktop client must never grant Premium from a chain lookup.
+
+    Blockchain parsing and local replay protection are not a subscription ledger.
+    The central service must verify the transfer, atomically consume its tx hash,
+    write the entitlement, and issue a signed license before Premium can be enabled.
+    No local state is changed by this compatibility entry point.
+    """
     tx_hash = (tx_hash or "").strip()
     if not re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
         return False, "Transaction hash must contain exactly 64 hexadecimal characters."
-
     if months not in VALID_PLAN_MONTHS:
         return False, f"Invalid months: {months}."
-
-    if fetch_func is None:
-        return False, "No network function provided."
-
-    expected_amount = _PLAN_PRICE_MAP[months]
-    did = device_id or get_device_id()
-
-    # بررسی Hash تکراری زیر Lock
-    with _STATUS_LOCK, _cross_process_status_lock():
-        try:
-            st = _read_raw(did)
-        except StatusIntegrityError:
-            return False, "Saved user status is damaged or cannot be authenticated. Restore it before payment activation."
-        if st and st.get("device_id") != did:
-            return False, "Saved user status belongs to another device."
-        st = _normalize(st, did)
-
-        if tx_hash in st.get("used_tx_hashes", []):
-            return False, "This transaction hash has already been used on this device."
-
-    # درخواست شبکه خارج از Lock — جلوگیری از Deadlock
-    api_url = "https://apilist.tronscan.org/api/transaction-info"
-    logger.info("Fetching transaction from TronScan: %s", api_url)
-
-    try:
-        resp = fetch_func(api_url, {"hash": tx_hash}, {})
-    except Exception as exc:
-        logger.warning("TronScan request failed: %s", exc)
-        return False, "Could not retrieve transaction from TronScan. Please retry later."
-    if resp is None:
-        return False, "Failed to fetch transaction data."
-
-    if isinstance(resp, dict) and resp.get("error") == "NO_INTERNET":
-        return False, "No internet connection."
-
-    if not isinstance(resp, dict):
-        return False, "Unexpected response format from TronScan API."
-
-    valid, error_msg = _validate_tx_response(resp, expected_amount, tx_hash)
-    if not valid:
-        logger.warning("TX validation failed: %s (hash=%s)", error_msg, tx_hash)
-        return False, error_msg
-
-    # ثبت Hash و فعال‌سازی پلن زیر Lock
-    with _STATUS_LOCK, _cross_process_status_lock():
-        try:
-            st = _read_raw(did)
-        except StatusIntegrityError:
-            return False, "Saved user status is damaged or cannot be authenticated. Restore it before payment activation."
-        if st and st.get("device_id") != did:
-            return False, "Saved user status belongs to another device."
-
-        st = _normalize(st, did)
-
-        # بررسی مجدد — ممکن است در فاصله درخواست شبکه تغییر کرده باشد
-        if tx_hash in st.get("used_tx_hashes", []):
-            return False, "This transaction hash has already been used (concurrent check)."
-
-        hashes = st.get("used_tx_hashes", [])
-        st["used_tx_hashes"] = hashes + [tx_hash]
-
-        expiry = (
-            datetime.now(timezone.utc) + timedelta(days=months * 30)
-        ).strftime("%Y-%m-%d")
-        st["plan"] = f"{months}months"
-        st["trial_active"] = False
-        st["trial_start"] = None
-        st["plan_expiry"] = expiry
-        st["last_system_time"] = time.time()
-
-        try:
-            _write_raw(st, did)
-        except Exception:
-            logger.exception("Could not persist verified premium activation.")
-            return False, "Payment was verified, but subscription state could not be saved. Please retry."
-
-    logger.info(
-        "Premium activated: months=%d, expiry=%s, tx=%s",
-        months, expiry, tx_hash,
+    return False, (
+        "Central Premium verification is not configured. Local activation is disabled; "
+        "do not send a payment until the central subscription service is available."
     )
-    return True, ""
 
 def verify_usdt_transaction_gui(
     tx_hash: str,
