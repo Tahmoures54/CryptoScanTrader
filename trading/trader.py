@@ -1927,12 +1927,14 @@ class TradingBot:
         qty = filled_qty
         current_price = fill_price
         # Anchor exchange-side protection to the confirmed fill, not the signal.
-        sl = calculate_stop_loss(
-            current_price, getattr(self.config, "stop_loss_percent", 2.0), "long"
-        )
-        tp = calculate_take_profit(
-            current_price, getattr(self.config, "take_profit_percent", 5.0), "long"
-        )
+        # Re-anchor levels only when the config explicitly defines the
+        # percentages. Legacy callers may supply already-computed levels.
+        stop_pct = getattr(self.config, "stop_loss_percent", None)
+        take_pct = getattr(self.config, "take_profit_percent", None)
+        if stop_pct is not None:
+            sl = calculate_stop_loss(current_price, stop_pct, "long")
+        if take_pct is not None:
+            tp = calculate_take_profit(current_price, take_pct, "long")
 
         trade_id = str(uuid.uuid4())
         with self.lock:
@@ -2272,6 +2274,8 @@ class TradingBot:
                 self.pending_orders[intent_key]["status"] = "partial_fill_review"
             logger.critical("Partial/unconfirmed entry for %s; trading is halted for reconciliation.", symbol)
         # Recalculate stop and target from the actual exchange fill price.
+        # Direct entries derive initial levels from config and re-anchor them
+        # to the exchange-confirmed fill rather than the pre-submit quote.
         sl = calculate_stop_loss(
             executed_price, getattr(self.config, "stop_loss_percent", 2.0), side
         )
