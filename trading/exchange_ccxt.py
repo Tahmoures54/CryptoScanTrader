@@ -509,6 +509,15 @@ class CCXTClient(ExchangeBase):
         )
         return self._parse_order(raw)
 
+    def _require_binance_spot_testnet(self) -> None:
+        """Fail closed for every native OCO endpoint outside Binance Spot Testnet."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        if not getattr(self, "_sandbox_enabled", False):
+            raise RuntimeError(
+                "Binance OCO endpoints are restricted to an explicitly enabled Testnet."
+            )
+
     def place_protective_oco(
         self,
         symbol: str,
@@ -522,8 +531,7 @@ class CCXTClient(ExchangeBase):
         The request is deliberately sent once; an ambiguous network result must
         be reconciled, never retried as a second order list.
         """
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         if not getattr(self, "_sandbox_enabled", False):
             raise RuntimeError(
                 "Binance OCO submission is restricted to an explicitly enabled Testnet "
@@ -577,8 +585,7 @@ class CCXTClient(ExchangeBase):
 
     def cancel_protective_oco(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
         """Cancel a Binance Spot OCO list; never retry an ambiguous cancel."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         formatted = self.resolve_symbol(symbol)
         market_id = str(self.exchange.market(formatted).get("id") or "")
         if not market_id or not str(order_list_id).strip():
@@ -591,8 +598,7 @@ class CCXTClient(ExchangeBase):
 
     def get_protective_oco_status(self, symbol: str, order_list_id: str) -> Dict[str, Any]:
         """Fetch one Binance OCO list by its durable exchange order-list ID."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         formatted = self.resolve_symbol(symbol)
         market_id = str(self.exchange.market(formatted).get("id") or "")
         if not market_id or not str(order_list_id).strip():
@@ -607,8 +613,7 @@ class CCXTClient(ExchangeBase):
 
     def get_open_protective_ocos(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Read Binance's open OCO lists for recovery; failures are not treated as empty."""
-        if self.exchange_id != "binance" or self.futures:
-            raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
+        self._require_binance_spot_testnet()
         params: Dict[str, Any] = {}
         if symbol:
             formatted = self.resolve_symbol(symbol)
