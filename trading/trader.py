@@ -293,15 +293,47 @@ class TradingBot:
         """Persist an idempotent order intent before sending any exchange request."""
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
-        self.pending_orders[intent_key] = {
-            "symbol": symbol,
-            "side": side,
-            "requested_qty": float(quantity),
-            "client_order_id": client_order_id,
-            "status": "submitting",
-            "created_at": datetime.now().isoformat(),
-        }
-        self._persist_state()
+        with self.lock:
+            if side.lower() == "buy":
+                if self.recovery_required:
+                    raise RuntimeError("Trading is blocked pending exchange reconciliation.")
+                if getattr(self, "emergency_stop", False):
+                    raise RuntimeError("Emergency stop is active; new entries are disabled.")
+                if symbol in self.positions:
+                    raise RuntimeError(f"An open position already exists for {symbol}.")
+                same_symbol_confirmations = [
+                    item for item in self.pending_orders.values()
+                    if item.get("symbol") == symbol and item.get("expires_at") is not None
+                ]
+                duplicate_entry = any(
+                    item.get("symbol") == symbol
+                    and str(item.get("side", "")).lower() == "buy"
+                    and item.get("expires_at") is None
+                    for item in self.pending_orders.values()
+                )
+                if duplicate_entry:
+                    raise RuntimeError(f"An entry order is already pending for {symbol}.")
+                pending_entries = [
+                    item for item in self.pending_orders.values()
+                    if str(item.get("side", "")).lower() == "buy"
+                    or item.get("expires_at") is not None
+                ]
+                active_slots = len(self.positions) + len(pending_entries)
+                active_slots -= len(same_symbol_confirmations)
+                maximum = int(getattr(self.config, "max_open_positions", 3))
+                if active_slots >= maximum:
+                    raise RuntimeError(
+                        f"Maximum open-position limit reached ({maximum}); entry rejected."
+                    )
+            self.pending_orders[intent_key] = {
+                "symbol": symbol,
+                "side": side,
+                "requested_qty": float(quantity),
+                "client_order_id": client_order_id,
+                "status": "submitting",
+                "created_at": datetime.now().isoformat(),
+            }
+            self._persist_state()
         if self.recovery_required:
             self.pending_orders[intent_key]["status"] = "intent_persistence_failed"
             raise RuntimeError(
