@@ -586,11 +586,11 @@ class TradingBot:
                     if self.recovery_report else False
                 ),
                 "binance_user_stream": {
-                    "connected": bool(self.binance_user_stream_state.get("connected")),
-                    "last_event_at": self.binance_user_stream_state.get("last_event_at"),
-                    "last_disconnect_at": self.binance_user_stream_state.get("last_disconnect_at"),
+                    "connected": bool(getattr(self, "binance_user_stream_state", {}).get("connected")),
+                    "last_event_at": getattr(self, "binance_user_stream_state", {}).get("last_event_at"),
+                    "last_disconnect_at": getattr(self, "binance_user_stream_state", {}).get("last_disconnect_at"),
                     "needs_rest_reconciliation": bool(
-                        self.binance_user_stream_state.get("needs_rest_reconciliation")
+                        getattr(self, "binance_user_stream_state", {}).get("needs_rest_reconciliation")
                     ),
                 },
             }
@@ -686,6 +686,8 @@ class TradingBot:
         cancels orders, or resumes trading. An operator must decide what each
         exchange-side order/fill represents before exposure can be changed.
         """
+        if not hasattr(self, "binance_user_stream_state"):
+            self.binance_user_stream_state = new_user_stream_state()
         if not self.recovery_required:
             report = {
                 "complete": True,
