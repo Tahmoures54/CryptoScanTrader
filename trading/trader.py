@@ -1134,6 +1134,7 @@ class TradingBot:
             )
             return
 
+        # A reported fill quantity is not final until the exchange order is terminal.
         order_status = str(order.get("status") or "").strip().lower()
         terminal_statuses = {
             "closed", "filled", "canceled", "cancelled", "expired", "rejected"
