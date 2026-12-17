@@ -545,6 +545,10 @@ class TradingBot:
                 "open_count":      len(self.positions),
                 "pending_count":   len(self.pending_orders),
                 "recovery_required": self.recovery_required,
+                "emergency_stop": bool(getattr(self, "emergency_stop", False)),
+                "emergency_stop_reason": str(getattr(self, "emergency_stop_reason", "")),
+                "daily_risk_date": getattr(self, "daily_risk_date", None),
+                "daily_start_equity": getattr(self, "daily_start_equity", None),
                 "state_file": str(self.state_file),
                 "recovery_report_available": self.recovery_report is not None,
                 "recovery_report_complete": (
@@ -861,12 +865,13 @@ class TradingBot:
 
     def reset_emergency_stop(self) -> None:
         """Explicit operator reset; unresolved exchange state cannot be bypassed."""
-        with self.lock:
-            if self.recovery_required:
-                raise RuntimeError("Cannot reset emergency stop while exchange recovery is required.")
-            self.emergency_stop = False
-            self.emergency_stop_reason = ""
-            self._persist_state()
+        with self._order_submission_lock:
+            with self.lock:
+                if self.recovery_required:
+                    raise RuntimeError("Cannot reset emergency stop while exchange recovery is required.")
+                self.emergency_stop = False
+                self.emergency_stop_reason = ""
+                self._persist_state()
 
     def _check_daily_drawdown(self) -> bool:
         max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
