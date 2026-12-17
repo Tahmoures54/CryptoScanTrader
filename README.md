@@ -1,90 +1,72 @@
-# CryptoScanner
+# CryptoScanTrader
 
-A Python desktop application for cryptocurrency market scanning, technical analysis, paper trading, backtesting, and optional exchange connectivity.
+CryptoScanTrader is a Python desktop application for cryptocurrency market scanning, technical analysis, strategy research, paper trading, and controlled exchange-testnet integration.
 
-> **Risk notice:** This software is experimental. It does not guarantee returns and must not be treated as financial advice. Cryptocurrency trading can result in total loss. Use the simulator or an exchange testnet first. Live trading is disabled by default in this branch.
+> **Experimental software.** This project is not production-ready for real-money trading. Live execution is blocked in the current code. Cryptocurrency trading can result in substantial or total loss; no feature or historical result guarantees profit.
 
-## Project status
+## Current status
 
-The repository is undergoing a safety and reliability remediation. Features described in older documentation may be incomplete or unverified. In particular:
-- The current bot is spot-only.
-- Binance Spot Testnet entries now require a confirmed exchange-native OCO list (LIMIT_MAKER take-profit plus STOP_LOSS market leg). Other exchange testnets are blocked until their own native protection adapters are implemented and verified.
-- The running application still monitors prices and can request an orderly close, but the Binance OCO is the exchange-side protection. If OCO submission or cancellation is ambiguous, the bot halts and requires reconciliation.
-- Open positions and pending execution intents are persisted atomically under the user's application-data directory. Startup now performs a read-only reconciliation snapshot (balances, open orders, and closed-order history) and matches pending intents by exchange order ID/client order ID where available. Any unavailable query or ambiguous match remains unresolved. Spot balances are never treated as proof that an asset belongs to this bot.
-- Binance Spot Testnet now has a signed WebSocket API User Data Stream transport using the dedicated Testnet endpoint and HMAC-SHA256 `userDataStream.subscribe.signature` subscription. It reconnects with bounded exponential backoff, handles server shutdown/stream termination, and forwards decoded events to the deterministic reducer. New Binance Testnet entries are blocked until the authenticated stream subscription is confirmed; disconnects with tracked exposure require REST reconciliation. The transport does not submit/cancel orders, mutate position quantity/PnL, or clear the recovery lock. CI uses mocked sockets; a live Testnet connection has not yet been verified.
-- Backtest and learner results are historical research outputs, not evidence of future profitability.
+- **Application:** Python desktop GUI (Tkinter), with Windows as the primary target.
+- **Market scope:** Spot-oriented workflows.
+- **Recommended mode:** Local paper-trading simulator.
+- **Exchange integration:** Binance Spot Testnet adapters and read-only operator smoke checks exist. A complete live Binance Testnet order/OCO/restart cycle has not yet been independently verified.
+- **Real-money execution:** Intentionally blocked. Do not attempt to bypass the safety guards.
+- **Research:** Backtesting and machine-learning outputs are experimental research aids, not proof of an edge.
+- **CI:** Python 3.10/3.11 regression matrix plus the full test suite. Passing CI does not validate external exchange behavior.
+- **License:** No open-source license grant is currently included. See [License and distribution](docs/RELEASE_READINESS.md#license-and-distribution).
+
+## Documentation
+
+Start with the [documentation index](docs/README.md).
+
+- [User guide](docs/USER_GUIDE.md)
+- [Exchange Testnet operations](docs/EXCHANGE_OPERATIONS.md)
+- [Security and credential handling](docs/SECURITY.md)
+- [Production and release readiness](docs/RELEASE_READINESS.md)
+- [Strategy Research Lab](docs/STRATEGY_RESEARCH_LAB.md)
+- [Backtest validation assumptions](docs/ANALYSIS_VALIDATION.md)
+- [Opportunity learning and data provenance](docs/OPPORTUNITY_LEARNING.md)
+- [Multi-timeframe analysis](docs/MULTI_TIMEFRAME_ANALYSIS.md)
+- [Built-in strategies](docs/MULTI_STRATEGY_GUIDE.md)
 
 ## Requirements
 
-- Python 3.10+
-- Windows is the primary desktop target.
-- Tkinter is included with most standard Python distributions.
-- Install dependencies in a virtual environment:
+- Python 3.10 or newer
+- Tkinter (normally included with standard Python installations)
+- Dependencies from `requirements.txt`
 
-```bash
-python -m venv .venv
-# Windows PowerShell:
-.venv\\Scripts\\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
+Create and activate a virtual environment:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
 ## Run
 
-```bash
+```powershell
 python main.py
 ```
 
-The application loads its GUI. The command-line flags currently supported are `--version`, `--debug`, and `--log FILE`. There is no supported headless-bot command at this time.
-
-## Exchange safety
-
-The simulator is the recommended default. Exchange testnet mode can be used for integration testing when supported by the selected exchange.
-
-Real-money trading is **blocked in this branch**, including when an opt-in environment variable is present. Local state persistence and pre-submit idempotent order intents are implemented. Startup reconciliation is read-only and never clears state or unlocks trading. The generic CCXT adapter now fails closed if requested sandbox mode cannot be activated and rejects unverified generic stop/take-profit order types. Binance Spot has a native OCO adapter restricted to explicitly enabled Testnet mode; OCO submissions are not automatically retried, order-list IDs are persisted, manual closes cancel OCO first, and startup recovery inspects open OCO lists. The automated suite uses mocked exchange responses and does not prove external Testnet behavior. All Binance OCO submit, cancel, status, and open-list endpoints now fail closed unless CCXT sandbox mode is explicitly enabled. A live Binance Spot Testnet cycle has not been run from CI because no Testnet credentials are provisioned; use the simulator until an operator runs the documented external smoke test with dedicated Testnet keys. Never commit API keys, secrets, account configuration, trade history, or market snapshots.
-
-CI runs the supported regression matrix on Python 3.10 and 3.11 and the complete test suite as a required blocking job on Python 3.11. The exchange-safety regression tests verify sandbox activation failures stop startup and unverified generic stop-order types are rejected.
+The supported entry point launches the desktop GUI. The documented command-line options are `--version`, `--debug`, and `--log FILE`; there is no supported headless trading command.
 
 ## Tests
 
-```bash
-python -m pip install -r requirements.txt pytest
+```powershell
+python -m pip install pytest
 python -m pytest -q
 ```
 
-## Data and credentials
+The GitHub Actions workflow runs supported tests on Python 3.10 and 3.11 and a full-suite job. Tests use controlled fixtures and mocks for exchange behavior. They do not prove that Binance Testnet will accept or correctly execute every order lifecycle.
 
-Private configuration and runtime data belong outside version control. The application stores user-specific data under the platform's application-data directory where supported. The `secrets/` directory and generated `data/` files are intentionally ignored by Git.
+## Safety summary
 
-If a credential was ever committed, deleting it from the latest source tree does **not** remove it from Git history. Revoke or rotate it at its provider, then configure the replacement locally. Do not reuse a previously committed key.
+Use the simulator by default. If performing operator-level Testnet checks, use dedicated Testnet credentials only and follow [Exchange Testnet operations](docs/EXCHANGE_OPERATIONS.md). The preflight and WebSocket smoke scripts are read-only: they do not place, cancel, or modify orders.
 
-## License
+Never commit API keys, secrets, account configuration, local databases, trade history, or market snapshots. If a credential was ever committed, revoke or rotate it at the provider; deleting it from the latest tree does not erase Git history.
 
-No license grant is currently included. All rights remain with the copyright holder unless a separate written license is provided.
+## Project memory and historical notes
 
-
-## Read-only Binance Spot Testnet preflight
-
-The operator preflight verifies the resolved CCXT API host is exactly `testnet.binance.vision`, then performs authenticated server-time and balance reads. It never submits, cancels, or modifies an order.
-
-Set dedicated Binance Spot Testnet credentials in the environment (do not put them in source control):
-
-```powershell
-$env:CRYPTOSCAN_BINANCE_TESTNET_API_KEY = "..."
-$env:CRYPTOSCAN_BINANCE_TESTNET_API_SECRET = "..."
-python scripts/binance_spot_testnet_preflight.py --acknowledge-testnet
-```
-
-The check exits without making authenticated requests if credentials are missing or if the configured API host is not the exact Binance Spot Testnet host. It does not prove order placement, OCO lifecycle, partial fills, or restart recovery; those require a separately controlled order-cycle test on a funded Testnet account. Never use production credentials.
-
-### Read-only WebSocket User Data Stream smoke test
-
-After the REST preflight succeeds, verify the authenticated WebSocket subscription without placing an order:
-
-```powershell
-python scripts/binance_spot_testnet_stream_smoke.py --acknowledge-testnet
-```
-
-The command uses the same dedicated Testnet environment variables, connects only to the Spot Testnet WebSocket API, and exits after Binance acknowledges the signed User Data Stream subscription. It does not require an account event to occur and does not submit, cancel, or modify orders. A successful subscription acknowledgement verifies connectivity/authentication only; it does not prove order lifecycle or recovery behavior. Never use production credentials.
+Current architecture and maintenance pointers are kept in [Project notes](docs/PROJECT_MEMORY.md). The former root-level marketing guide and profit patch note were moved to `docs/archive/` and clearly marked as historical; do not use them as current feature or performance claims.

@@ -1,3 +1,5 @@
+> **Historical note:** This file records a past patch and its test snapshot. It is not a current performance report, release note, or statement of current test counts. See [Release readiness](../RELEASE_READINESS.md).
+
 # Crypto Scanner — Profit/Robustness Patch v1
 
 این Patch سه اصلاح کم‌ریسک و قابل‌ردیابی دارد:
