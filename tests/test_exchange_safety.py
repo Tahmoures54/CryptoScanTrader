@@ -202,3 +202,40 @@ def test_all_binance_oco_endpoints_refuse_production_mode():
             call()
 
     exchange.request.assert_not_called()
+
+
+def test_binance_oco_status_fetches_each_child_order_execution_state():
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(return_value={
+            "orderListId": 12345,
+            "symbol": "BTCUSDT",
+            "listOrderStatus": "EXECUTING",
+            "orders": [
+                {"orderId": 101, "clientOrderId": "take-profit"},
+                {"orderId": 102, "clientOrderId": "stop-loss"},
+            ],
+        }),
+        fetch_order=Mock(side_effect=[
+            {"id": "101", "symbol": "BTC/USDT", "status": "closed", "filled": 0.01},
+            {"id": "102", "symbol": "BTC/USDT", "status": "canceled", "filled": 0.0},
+        ]),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client._call = lambda fn, *args, **kwargs: fn(*args, **kwargs)
+
+    result = client.get_protective_oco_status("BTC/USDT", "12345")
+
+    assert [item["status"] for item in result["child_order_statuses"]] == [
+        "CLOSED", "CANCELED"
+    ]
+    assert [item["order_id"] for item in result["child_order_statuses"]] == [
+        "101", "102"
+    ]
+    assert exchange.fetch_order.call_count == 2
+    assert exchange.request.call_args.args[:3] == (
+        "orderList", "private", "GET"
+    )
