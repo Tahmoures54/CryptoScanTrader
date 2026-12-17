@@ -294,7 +294,11 @@ class TradingBot:
                 not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
             ):
                 raise ValueError("Invalid persisted daily equity baseline")
-            self.recovery_required = bool(self.positions or self.pending_orders)
+            self.recovery_required = bool(
+                self.positions
+                or self.pending_orders
+                or self.binance_user_stream_state.get("needs_rest_reconciliation")
+            )
             if self.recovery_required:
                 logger.critical(
                     "Recovered %d position(s) and %d pending item(s). "
