@@ -9,6 +9,7 @@ UserManager: لایه میانی بین UI و user_status.
 """
 from __future__ import annotations
 
+import copy
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -76,6 +77,7 @@ class UserManager:
                 "trial_active": False,
                 "bot_trial_active": False,
                 "refresh_count": 0,
+                "status_integrity_error": True,
             }
 
     def _save(self) -> bool:
@@ -122,7 +124,7 @@ class UserManager:
     @property
     def status(self) -> Dict[str, Any]:
         """کپی read-only از وضعیت فعلی."""
-        return dict(self._status)
+        return copy.deepcopy(self._status)
 
     # ══════════════════════════════════════════════════════
     # Public: Query Methods
@@ -373,5 +375,9 @@ class UserManager:
         return self
 
     def __exit__(self, *_) -> None:
-        """در صورت استفاده به‌عنوان context manager، وضعیت را ذخیره می‌کند."""
-        self._save()
+        """Do not persist a possibly stale constructor-time cache on exit.
+
+        Saving here could overwrite a newer status written by another manager
+        or process. Supported mutation methods persist explicitly at source.
+        """
+        return None
