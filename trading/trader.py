@@ -876,6 +876,8 @@ class TradingBot:
                 self._persist_state()
 
     def _check_daily_drawdown(self) -> bool:
+        if getattr(self, "emergency_stop", False):
+            return True
         max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
         if not is_valid_number(max_dd) or max_dd <= 0 or max_dd > 100:
             self.emergency_stop_trading("invalid_daily_loss_limit")
