@@ -346,7 +346,7 @@ def save_user_status(
     device_id: Optional[str] = None,
 ) -> None:
     did = device_id or get_device_id()
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         # Never let a stale in-memory copy overwrite an existing damaged file.
         existing = _read_raw(did)
         if existing and existing.get("device_id") != did:
@@ -360,7 +360,7 @@ def _save_raw(st: Dict[str, Any], did: str) -> None:
     Backward-compatible wrapper.
     کدهای قدیمی که مستقیم _save_raw صدا می‌زدند را پشتیبانی می‌کند.
     """
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         _write_raw(st, did)
 
 # ══════════════════════════════════════════════════════════════
@@ -398,7 +398,7 @@ def consume_refresh(device_id: Optional[str] = None) -> bool:
     قبلاً load و save جداگانه بودند و Race Condition داشتند.
     """
     did = device_id or get_device_id()
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         try:
             st = _read_raw(did)
         except StatusIntegrityError:
@@ -616,7 +616,7 @@ def verify_usdt_transaction(
     did = device_id or get_device_id()
 
     # بررسی Hash تکراری زیر Lock
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         try:
             st = _read_raw(did)
         except StatusIntegrityError:
@@ -652,7 +652,7 @@ def verify_usdt_transaction(
         return False, error_msg
 
     # ثبت Hash و فعال‌سازی پلن زیر Lock
-    with _STATUS_LOCK:
+    with _STATUS_LOCK, _cross_process_status_lock():
         try:
             st = _read_raw(did)
         except StatusIntegrityError:
