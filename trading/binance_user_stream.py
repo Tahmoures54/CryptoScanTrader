@@ -74,6 +74,7 @@ def ingest_user_stream_event(
     if event_type not in {
         "executionReport", "listStatus", "outboundAccountPosition",
         "balanceUpdate", "externalLockUpdate", "eventStreamTerminated",
+        "serverShutdown",
     }:
         return state, {"accepted": False, "reason": "unsupported_event_type"}
 
@@ -92,10 +93,10 @@ def ingest_user_stream_event(
     event_time = _event_time(event)
     state["last_event_time"] = max(int(state.get("last_event_time") or 0), event_time)
 
-    if event_type == "eventStreamTerminated":
+    if event_type in {"eventStreamTerminated", "serverShutdown"}:
         state["connected"] = False
         state["last_disconnect_at"] = now
-        state["disconnect_reason"] = "exchange_event_stream_terminated"
+        state["disconnect_reason"] = "exchange_" + event_type
         state["needs_rest_reconciliation"] = True
         return state, {
             "accepted": True, "event_type": event_type,
