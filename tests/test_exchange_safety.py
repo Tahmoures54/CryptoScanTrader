@@ -142,6 +142,7 @@ def test_binance_oco_cancel_and_open_list_queries_use_native_endpoints():
     )
     client = _client(exchange)
     client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
 
     client.cancel_protective_oco("BTC/USDT", "123")
@@ -180,3 +181,24 @@ def test_balance_snapshot_exposes_free_used_and_total_without_dropping_locked_as
     assert snapshot["used"]["BTC"] == pytest.approx(0.015)
     assert snapshot["total"]["BTC"] == pytest.approx(0.02)
     assert client.get_balances()["BTC"] == pytest.approx(0.005)
+
+
+def test_all_binance_oco_endpoints_refuse_production_mode():
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    calls = (
+        lambda: client.cancel_protective_oco("BTC/USDT", "123"),
+        lambda: client.get_protective_oco_status("BTC/USDT", "123"),
+        lambda: client.get_open_protective_ocos("BTC/USDT"),
+    )
+    for call in calls:
+        with pytest.raises(RuntimeError, match="explicitly enabled Testnet"):
+            call()
+
+    exchange.request.assert_not_called()
