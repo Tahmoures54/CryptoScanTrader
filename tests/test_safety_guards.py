@@ -1080,3 +1080,27 @@ def test_user_stream_event_handler_rejects_non_testnet_exchange(tmp_path):
 
     with pytest.raises(RuntimeError, match="Spot Testnet"):
         bot.handle_binance_user_stream_event({"e": "listStatus"})
+
+
+def test_stream_disconnect_recovery_requirement_survives_restart(tmp_path):
+    first = _stateful_bot(tmp_path)
+    first.binance_user_stream_state = {
+        "connected": True,
+        "last_event_at": "2026-12-17T00:00:00+00:00",
+        "last_event_time": 1700000000100,
+        "last_disconnect_at": None,
+        "disconnect_reason": None,
+        "needs_rest_reconciliation": False,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "last_error": None,
+    }
+    first._persist_state()
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+
+    assert restored.binance_user_stream_state["connected"] is False
+    assert restored.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert restored.recovery_required is True
