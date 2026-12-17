@@ -1121,7 +1121,7 @@ def test_recovery_flags_stream_rest_order_state_disagreement(tmp_path):
             }
         },
         "order_lists": {
-            "BTCUSDT:987": {
+            "BTCUSDT:98765": {
                 "status": "ALL_DONE",
                 "conflict": False,
             }
