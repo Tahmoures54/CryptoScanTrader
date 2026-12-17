@@ -616,6 +616,10 @@ def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tm
         "orderListId": 98765,
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = bot.inspect_recovery()
@@ -704,6 +708,10 @@ def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
         "symbol": "BTCUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
     active_report = restored.inspect_recovery()
 
@@ -828,6 +836,10 @@ def test_recovery_reports_untracked_open_protective_oco_without_canceling_it(tmp
         "symbol": "BTCUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = bot.inspect_recovery()
@@ -861,6 +873,10 @@ def test_recovery_requires_recorded_oco_to_exist_in_open_list_snapshot(tmp_path)
         "symbol": "BTCUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = bot.inspect_recovery()
@@ -892,6 +908,10 @@ def test_recovery_rejects_protective_oco_symbol_mismatch(tmp_path):
         "symbol": "ETHUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = bot.inspect_recovery()
