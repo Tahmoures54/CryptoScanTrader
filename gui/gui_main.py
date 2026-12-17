@@ -297,16 +297,10 @@ class CryptoScannerApp:
         self.open_premium_window()
 
     def _is_paid_plan_active(self, status: Optional[dict] = None) -> bool:
-        status = status or self.user_status or {}
-        plan = (status.get("plan") or "free").strip().lower()
-        if plan in ("free", ""):
-            return False
-        exp = status.get("plan_expiry")
-        if not exp:
-            return True
+        """Never infer paid access from editable desktop-local subscription fields."""
         try:
-            return datetime.now().date() <= datetime.strptime(exp, "%Y-%m-%d").date()
-        except ValueError:
+            return bool(user_status.is_premium_active(status=status or self.user_status or {}))
+        except Exception:
             return False
 
     def _has_bot_access(self) -> bool:

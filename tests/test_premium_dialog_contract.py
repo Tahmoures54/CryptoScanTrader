@@ -37,7 +37,7 @@ def test_plan_prices_come_from_authoritative_config():
     assert "PLAN_PRICE_MAP" in referenced_names
 
 
-def test_premium_dialog_supplies_tronscan_fetch_function():
+def test_premium_dialog_does_not_perform_client_side_payment_activation():
     tree = _premium_dialog_tree()
     verifier_calls = [
         node
@@ -46,20 +46,14 @@ def test_premium_dialog_supplies_tronscan_fetch_function():
         and isinstance(node.func, ast.Name)
         and node.func.id == "verify_usdt_transaction"
     ]
-    assert verifier_calls
-    assert any(
-        any(keyword.arg == "fetch_func" for keyword in call.keywords)
-        for call in verifier_calls
-    )
+    assert not verifier_calls
+    source = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "premium_window.py"
+    assert "state=\"disabled\"" in source.read_text(encoding="utf-8")
+    assert "Do not send funds" in source.read_text(encoding="utf-8")
 
 
-def test_transaction_hash_validation_is_strict():
-    tree = _premium_dialog_tree()
-    source_calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "fullmatch"
-    ]
-    assert source_calls
+def test_checkout_has_no_transaction_hash_entrypoint():
+    source = Path(__file__).resolve().parents[1] / "gui" / "dialogs" / "premium_window.py"
+    content = source.read_text(encoding="utf-8")
+    assert "self._tx_entry" not in content
+    assert "Premium activation unavailable" in content

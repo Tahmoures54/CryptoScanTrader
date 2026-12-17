@@ -44,3 +44,11 @@ Local state files are not a substitute for a trusted server-side ledger or tampe
 ## Reporting
 
 Before publishing a security report, remove API keys, account identifiers, local paths, private database content, and any personal information from logs and screenshots. Share a minimal reproducible description and affected commit references.
+
+## Premium subscriptions: fail-closed status
+
+The desktop application is not an authoritative subscription system. Local encryption, a device ID, and a per-device list of transaction hashes cannot prevent a user with control of the machine from patching the application or its state. The desktop client therefore does not grant Premium from a TronScan lookup or a locally stored plan field. The Premium purchase controls are intentionally disabled; users must not send USDT while this gate is in place.
+
+A production subscription service must own the complete transaction boundary: authenticate/identify the account, fetch and independently validate the TRC20 Transfer event, verify the configured USDT contract, recipient, exact integer token amount and decimals, successful execution and confirmation, then insert the transaction hash under a database UNIQUE constraint and create/extend the entitlement in the same database transaction. Concurrent submissions of the same hash must yield exactly one entitlement. The service must return a short-lived or refreshable signed entitlement; the desktop client must verify it with a pinned public key and fail closed on missing, expired, malformed, revoked, or unverifiable licenses. The signing private key and database credentials must never ship in the desktop app.
+
+The central service is not deployed or configured by this repository change. Do not re-enable checkout until its database, authentication/device-binding policy, signing-key rotation, abuse/rate limits, privacy/retention policy, monitoring, backups, and end-to-end payment tests are operational.
