@@ -366,6 +366,7 @@ def test_binance_manual_close_cancels_oco_before_market_sell(tmp_path):
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -394,6 +395,7 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -492,6 +494,7 @@ def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
         "status": "closed",
         "executed_qty": 0.01,
         "executed_price": 65000.0,
+        "fee": {"cost": 0.65, "currency": "USDT"},
     }
     bot.exchange.place_protective_oco.return_value = {
         "order_list_id": "98766",
@@ -503,6 +506,7 @@ def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -533,12 +537,14 @@ def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path
         "status": "open",
         "executed_qty": 0.01,
         "executed_price": 65000.0,
+        "fee": {"cost": 0.65, "currency": "USDT"},
     }
     bot.positions = {
         "BTC/USDT": {
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -572,6 +578,7 @@ def test_emergency_stop_does_not_block_real_position_exit_path(tmp_path):
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -646,6 +653,7 @@ def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -764,6 +772,7 @@ def test_full_quantity_close_with_nonterminal_status_keeps_position_and_pnl(tmp_
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",
@@ -789,6 +798,7 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
         "status": "canceled",
         "executed_qty": 0.01,
         "executed_price": 65000.0,
+        "fee": {"cost": 0.65, "currency": "USDT"},
     }
     bot.exchange.place_protective_oco.return_value = {
         "order_list_id": "98766",
@@ -800,6 +810,7 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
             "side": "long",
             "quantity": 0.02,
             "entry_price": 64000.0,
+            "entry_fee_quote": 1.28,
             "stop_loss": 62000.0,
             "take_profit": 70000.0,
             "protection_order_list_id": "98765",

@@ -583,6 +583,7 @@ class TradingBot:
                 history_interval  = getattr(self.config, "candle_interval", "15m"),
                 # v3.3: کارمزد واقعی از کانفیگ
                 fee_rate          = getattr(self.config, "trading_fee_pct", 0.1) / 100.0,
+                state_file        = str(self.state_file.with_name("simulator_exchange_state.json")),
             )
         else:
             # Real-money execution is intentionally blocked until durable
@@ -1563,6 +1564,96 @@ class TradingBot:
             except Exception as e:
                 logger.error("Error checking position %s: %s", symbol, e)
 
+    @staticmethod
+    def _fee_in_quote(order: Dict[str, Any], symbol: str, price: float, quote_currency: str) -> Optional[float]:
+        """Convert exchange-reported fill commissions into the quote currency.
+
+        Returns None when the exchange did not report a fee or when a fee
+        currency cannot be valued safely; callers must not silently estimate it.
+        """
+        raw = order.get("fee")
+        if raw is None:
+            raw = order.get("fees")
+        if isinstance(raw, dict):
+            fees = [raw]
+        elif isinstance(raw, list):
+            fees = raw
+        else:
+            return None
+        quote = (quote_currency or "").upper()
+        normalized = symbol.replace("/", "").upper()
+        base = normalized[:-len(quote)] if quote and normalized.endswith(quote) else ""
+        total = 0.0
+        if not fees:
+            return None
+        for fee in fees:
+            if not isinstance(fee, dict) or fee.get("cost") is None:
+                return None
+            try:
+                cost = float(fee["cost"])
+            except (TypeError, ValueError):
+                return None
+            currency = str(fee.get("currency") or "").upper()
+            if currency == quote:
+                total += cost
+            elif currency == base and price > 0:
+                total += cost * price
+            else:
+                return None
+        return total
+
+    def _finalize_exchange_protective_fill(
+        self, symbol: str, pos: Dict[str, Any], executed_qty: float,
+        exit_price: float, exchange_fee: Any = None,
+    ) -> None:
+        """Record a fully executed native OCO exit without submitting a second sell."""
+        quantity = float(pos.get("quantity") or 0)
+        if executed_qty + 1e-9 < quantity:
+            self.recovery_required = True
+            pos["protection_status"] = "partial_exit_reconciliation_required"
+            self._persist_state()
+            return
+        entry = float(pos["entry_price"])
+        gross = (exit_price - entry) * executed_qty
+        exit_fee = self._fee_in_quote(
+            {"fee": exchange_fee}, symbol, exit_price, getattr(self.config, "quote_currency", "USDT")
+        )
+        entry_fee = pos.get("entry_fee_quote")
+        if exit_fee is None or entry_fee is None:
+            self.recovery_required = True
+            pos["protection_status"] = "fee_reconciliation_required"
+            pos["fee_reconciliation"] = {
+                "exit_fee_reported": exit_fee is not None,
+                "entry_fee_reported": entry_fee is not None,
+                "exit_order_fee": exchange_fee,
+            }
+            self._persist_state()
+            logger.critical(
+                "Cannot finalize OCO PnL for %s: actual entry/exit commission is unavailable.",
+                symbol,
+            )
+            return
+        net = gross - float(entry_fee) - float(exit_fee)
+        with self.lock:
+            self.positions.pop(symbol, None)
+            self.total_pnl += net
+            self.pending_orders = {
+                key: value for key, value in self.pending_orders.items()
+                if not (
+                    value.get("kind") == "binance_spot_oco"
+                    and value.get("symbol") == symbol
+                )
+            }
+            if not self.positions and not self.pending_orders:
+                self.recovery_required = False
+            self._persist_state()
+        log_trade({
+            "symbol": symbol, "side": pos.get("side", "long"),
+            "price": exit_price, "pnl": net, "action": "close",
+            "reason": "exchange_oco", "trade_id": pos.get("trade_id", ""),
+        }, self.trade_log_file)
+        logger.info("Binance OCO exit reconciled for %s at %.8f; net PnL %.4f", symbol, exit_price, net)
+
     def _close_position(self, symbol: str, reason: str = "manual") -> None:
         # Serialize the complete cancel-close-reprotect lifecycle. The lock is
         # re-entrant because order submission also acquires it.
@@ -1577,7 +1668,6 @@ class TradingBot:
 
         exchange_side = "sell" if pos["side"] == "long" else "buy"
         qty           = pos["quantity"]
-        fee_rate      = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
 
         logger.info(
             "📉 Closing %s on %s (%s)", pos["side"].upper(), symbol, reason
@@ -1678,23 +1768,53 @@ class TradingBot:
             return
 
         qty = executed_qty
-        # Calculate realized PnL only from the quantity the exchange confirms.
-        entry_fee = float(pos["entry_price"]) * qty * fee_rate
-        exit_fee = exit_price * qty * fee_rate
+        # Realized PnL uses actual exchange commissions; never estimate a missing fee.
+        original_qty = float(pos["quantity"])
+        entry_fee_total = pos.get("entry_fee_quote")
+        exit_fee = self._fee_in_quote(
+            order, symbol, exit_price,
+            getattr(self.config, "quote_currency", "USDT")
+        )
         gross_pnl = (
             (exit_price - pos["entry_price"]) * qty
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) * qty
         )
-        net_pnl = gross_pnl - entry_fee - exit_fee
+        fully_closed = executed_qty + 1e-12 >= original_qty
+        fee_missing = entry_fee_total is None or exit_fee is None
+        entry_fee = (
+            float(entry_fee_total) * (executed_qty / original_qty)
+            if entry_fee_total is not None else 0.0
+        )
+        exit_fee_value = float(exit_fee) if exit_fee is not None else 0.0
+        net_pnl = (
+            gross_pnl - entry_fee - exit_fee_value
+            if not fee_missing else 0.0
+        )
         pnl_pct = (
             (exit_price - pos["entry_price"]) / pos["entry_price"] * 100
             if pos["side"] == "long"
             else (pos["entry_price"] - exit_price) / pos["entry_price"] * 100
         )
-        fully_closed = executed_qty + 1e-12 >= float(pos["quantity"])
+        if fee_missing:
+            self.recovery_required = True
+            if intent_key in self.pending_orders:
+                self.pending_orders[intent_key]["status"] = "fee_reconciliation_required"
+                self.pending_orders[intent_key]["fee_reconciliation"] = {
+                    "entry_fee_quote": entry_fee_total,
+                    "exit_fee": order.get("fee"),
+                    "executed_qty": executed_qty,
+                    "executed_price": exit_price,
+                    "gross_pnl": gross_pnl,
+                }
+            logger.critical(
+                "Actual commission is unavailable for %s; realized PnL was not estimated and trading is locked.",
+                symbol,
+            )
         if not fully_closed:
-            pos["quantity"] = float(pos["quantity"]) - executed_qty
+            pos["quantity"] = original_qty - executed_qty
+            if entry_fee_total is not None:
+                pos["entry_fee_quote"] = float(entry_fee_total) - entry_fee
             pos["close_order_uncertain"] = {
                 "order_id": order.get("order_id"),
                 "status": order.get("status"),
@@ -1702,15 +1822,17 @@ class TradingBot:
                 "executed_qty": executed_qty,
                 "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
             }
-            if intent_key in self.pending_orders:
+            if intent_key in self.pending_orders and not fee_missing:
                 self.pending_orders[intent_key]["status"] = "partial_close_review"
         else:
             with self.lock:
                 self.positions.pop(symbol, None)
-                self.pending_orders.pop(intent_key, None)
+                if not fee_missing:
+                    self.pending_orders.pop(intent_key, None)
 
         with self.lock:
-            self.total_pnl += net_pnl
+            if not fee_missing:
+                self.total_pnl += net_pnl
             self._persist_state()
 
         if not fully_closed:
@@ -1758,7 +1880,7 @@ class TradingBot:
         logger.info(
             "%s Closed %s @ %.6f | gross=%.2f fee=%.2f net=%.2f (%.2f%%)",
             icon, symbol, exit_price,
-            gross_pnl, entry_fee + exit_fee, net_pnl, pnl_pct,
+            gross_pnl, entry_fee + exit_fee_value, net_pnl, pnl_pct,
         )
 
         # ── Cooldown بعد از نتیجه ─────────────────────────────────
@@ -1778,7 +1900,7 @@ class TradingBot:
                 "symbol":   symbol,
                 "side":     pos["side"],
                 "price":    exit_price,
-                "pnl":      net_pnl,
+                "pnl":      None if fee_missing else net_pnl,
                 "action":   "close",
                 "reason":   reason,
                 "trade_id": pos.get("trade_id", ""),
@@ -1945,6 +2067,10 @@ class TradingBot:
                 "side":                "long",
                 "entry_price":         current_price,
                 "quantity":            qty,
+                "entry_fee_quote":     self._fee_in_quote(
+                    execution, order["symbol"], fill_price,
+                    getattr(self.config, "quote_currency", "USDT")
+                ),
                 "stop_loss":           sl,
                 "take_profit":         tp,
                 "highest_price":       current_price,
@@ -1954,6 +2080,9 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            if self.positions[order["symbol"]]["entry_fee_quote"] is None:
+                self.recovery_required = True
+                self.positions[order["symbol"]]["fee_status"] = "entry_fee_unavailable"
             self._persist_state()
 
         # Protect every confirmed fill, including partial fills. The recovery
@@ -2292,6 +2421,10 @@ class TradingBot:
                 "side":                side,
                 "entry_price":         executed_price,
                 "quantity":            executed_qty,
+                "entry_fee_quote":     self._fee_in_quote(
+                    order, symbol, executed_price,
+                    getattr(self.config, "quote_currency", "USDT")
+                ),
                 "stop_loss":           float(sl),
                 "take_profit":         float(tp),
                 "highest_price":       executed_price,
@@ -2301,6 +2434,9 @@ class TradingBot:
                     getattr(self.config, "trailing_distance_pct", 1.5)
                 ),
             }
+            if self.positions[symbol]["entry_fee_quote"] is None:
+                self.recovery_required = True
+                self.positions[symbol]["fee_status"] = "entry_fee_unavailable"
             self._persist_state()
 
         # A direct entry must receive the same exchange-side protection as a
