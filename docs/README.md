@@ -24,7 +24,7 @@ This directory contains the maintained technical and operator documentation for 
 
 ## Historical material
 
-The files under [archive/](archive/) are retained for traceability only. They are not authoritative product documentation and may describe superseded functionality, pricing, marketing claims, or historical test results.
+The files under [archive/](archive/) are retained for traceability only. The former guide URL is kept as a redirect to [the current HTML guide](user-guide.html); other archived material is not authoritative and may contain superseded claims.
 
 ## Documentation policy
 
