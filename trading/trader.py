@@ -335,8 +335,15 @@ class TradingBot:
                 if (
                     str(getattr(self.config, "exchange", "")).lower() == "binance"
                     and bool(getattr(self.config, "testnet", False))
-                    and not bool(
-                        getattr(self, "binance_user_stream_state", {}).get("connected", False)
+                    and (
+                        not bool(
+                            getattr(self, "binance_user_stream_state", {}).get("connected", False)
+                        )
+                        or bool(
+                            getattr(self, "binance_user_stream_state", {}).get(
+                                "needs_rest_reconciliation", False
+                            )
+                        )
                     )
                 ):
                     raise RuntimeError(
