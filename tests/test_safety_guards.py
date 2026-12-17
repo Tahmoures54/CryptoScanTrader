@@ -549,8 +549,9 @@ def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path
     with patch("trading.trader.log_trade"):
         bot._close_position("BTC/USDT", reason="manual")
 
-    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.01)
-    assert bot.positions["BTC/USDT"]["protection_status"] == "residual_unprotected_close_nonterminal"
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.02)
+    assert bot.positions["BTC/USDT"]["protection_status"] == "close_order_nonterminal"
+    assert bot.total_pnl == pytest.approx(12.5)
     bot.exchange.place_protective_oco.assert_not_called()
     assert bot.recovery_required is True
 
@@ -790,8 +791,10 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
             "protection_order_list_id": "98765",
         }
     }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
 
-    bot._close_position("BTC/USDT", reason="manual")
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
 
     assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.01)
     assert bot.positions["BTC/USDT"]["protection_status"] == "active"
