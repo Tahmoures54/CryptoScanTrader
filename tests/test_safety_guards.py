@@ -582,3 +582,45 @@ def test_emergency_stop_does_not_block_real_position_exit_path(tmp_path):
     bot.exchange.cancel_protective_oco.assert_called_once_with("BTC/USDT", "98765")
     bot.exchange.place_order.assert_called_once()
     assert bot.emergency_stop is True
+
+
+def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT", exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.005, "USDT": 100.0},
+        "used": {"BTC": 0.015, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 100.0},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "listOrderStatus": "EXECUTING"}
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+
+    report = bot.inspect_recovery()
+
+    position = report["positions"][0]
+    assert report["complete"] is True
+    assert position["exchange_free_base_balance"] == pytest.approx(0.005)
+    assert position["exchange_locked_base_balance"] == pytest.approx(0.015)
+    assert position["exchange_total_base_balance"] == pytest.approx(0.02)
+    assert position["protective_oco"]["verified"] is True
+    assert position["protective_oco"]["status"] == "EXECUTING"
+    assert report["automatic_clear"] is False
+    assert bot.recovery_required is True
