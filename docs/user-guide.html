@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Practical CryptoScanTrader user guide: setup, market scanning, signals, research, paper trading, learning tools and safe operation.">
+  <meta name="theme-color" content="#101d2b">
+  <title>CryptoScanTrader | User Guide</title>
+  <style>
+    :root{color-scheme:light;--ink:#172536;--muted:#58697b;--nav:#101d2b;--nav2:#1a3043;--teal:#079b9b;--teal2:#dff5f3;--gold:#d8aa48;--line:#dce5eb;--paper:#f3f6f8;--card:#fff;--warn:#fff5df;--danger:#fff0ee;--good:#eaf8f1;--shadow:0 12px 32px rgba(16,29,43,.08)}
+    *{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.72 Inter,Segoe UI,Arial,sans-serif}
+    a{color:#087f83;text-decoration:none}a:hover{text-decoration:underline}button,input{font:inherit}
+    .layout{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:100vh}
+    aside{position:sticky;top:0;height:100vh;overflow:auto;background:var(--nav);color:#eaf2f7;padding:24px 18px}
+    .brand{display:flex;align-items:center;gap:12px;padding:4px 8px 22px;border-bottom:1px solid #ffffff1c}
+    .brand img{width:54px;height:54px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .brand strong{display:block;font-size:17px;line-height:1.25}.brand small{color:#a8bdca}
+    .nav-label{margin:22px 10px 8px;color:#8da5b5;font-size:11px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase}
+    nav a{display:block;padding:8px 11px;margin:2px 0;border-radius:8px;color:#c7d6df;font-size:13px}
+    nav a:hover,nav a.active{background:#079b9b2b;color:#fff;text-decoration:none}
+    .side-note{margin:22px 8px 0;padding:12px;border:1px solid #ffffff20;border-radius:10px;color:#b9c9d2;font-size:12px}
+    main{width:min(1120px,100%);padding:38px clamp(20px,5vw,68px) 80px;margin:auto}
+    .topline{display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--muted);font-size:13px;margin-bottom:26px}
+    .pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:30px;background:var(--teal2);color:#086c6d;font-weight:700;font-size:12px}
+    .hero{position:relative;overflow:hidden;padding:38px;border-radius:22px;background:linear-gradient(125deg,#101d2b,#1a3b4b 72%,#087e80);color:#fff;box-shadow:var(--shadow)}
+    .hero:after{content:"";position:absolute;width:280px;height:280px;border:1px solid #ffffff22;border-radius:50%;right:-95px;top:-125px;box-shadow:0 0 0 35px #ffffff08,0 0 0 70px #ffffff06}
+    .hero .eyebrow{color:#8fe0d9;font-size:12px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase}
+    h1{font-size:clamp(30px,4vw,48px);line-height:1.13;max-width:760px;margin:12px 0}
+    .hero p{max-width:740px;color:#d7e5ea;font-size:17px}
+    .hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+    .btn{display:inline-block;padding:10px 16px;border-radius:9px;background:#10a5a1;color:#fff;font-weight:750;font-size:13px}
+    .btn.secondary{background:#ffffff16;border:1px solid #ffffff55}
+    .quick-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 34px}
+    .quick{padding:16px;background:var(--card);border:1px solid var(--line);border-radius:13px}
+    .quick b{display:block;font-size:14px}.quick span{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+    section{margin:44px 0;scroll-margin-top:22px}
+    h2{font-size:25px;line-height:1.25;margin:0 0 12px;letter-spacing:-.3px}
+    h3{font-size:17px;margin:22px 0 6px}
+    p{margin:9px 0;color:#405367}ul,ol{padding-left:22px;color:#405367}li{margin:6px 0}
+    .lead{font-size:17px;color:#43596a;max-width:850px}
+    .card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0}
+    .card{padding:20px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 3px 12px #17253608}
+    .card h3{margin:0 0 7px}.card p{margin:0;font-size:14px}
+    .step{display:grid;grid-template-columns:34px 1fr;gap:12px;margin:12px 0;padding:15px;background:#fff;border:1px solid var(--line);border-radius:12px}
+    .num{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:var(--teal2);color:#087b7b;font-weight:800}
+    .step p{margin:3px 0 0;font-size:14px}
+    .callout{margin:16px 0;padding:15px 17px;border-radius:11px;border:1px solid #b9e2dc;background:#effaf8}
+    .callout.warn{background:var(--warn);border-color:#f0d99f}.callout.danger{background:var(--danger);border-color:#efc0b9}.callout.good{background:var(--good);border-color:#b9e4cc}
+    .callout strong{display:block;margin-bottom:3px}.callout p{margin:0;font-size:14px}
+    .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin:15px 0}
+    table{width:100%;border-collapse:collapse;min-width:560px}th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:top}th{background:#edf3f6;color:#23394b}tr:last-child td{border-bottom:0}
+    code{background:#eaf0f3;padding:2px 5px;border-radius:5px;font:12px Consolas,monospace;color:#1c5f67}
+    .search{width:min(300px,100%);padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+    .faq details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:13px 16px;margin:9px 0}.faq summary{font-weight:700;cursor:pointer}.faq details p{font-size:14px}
+    footer{margin-top:60px;padding-top:22px;border-top:1px solid var(--line);color:#6b7b88;font-size:12px}
+    .muted{color:var(--muted)}.tag{display:inline-block;margin:2px;padding:3px 8px;border-radius:20px;background:#edf2f5;color:#4b6170;font-size:11px;font-weight:700}
+    @media(max-width:850px){.layout{grid-template-columns:1fr}aside{position:relative;height:auto;padding:14px}.brand{padding-bottom:12px}.brand img{width:42px;height:42px}.nav-label{margin-top:13px}nav{display:flex;flex-wrap:wrap;gap:3px}nav a{padding:6px 9px}.side-note{display:none}main{padding-top:22px}.quick-grid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:560px){.hero{padding:25px 20px}.card-grid{grid-template-columns:1fr}.quick-grid{grid-template-columns:1fr 1fr}.topline{align-items:flex-start;flex-direction:column}h2{font-size:22px}}
+    @media print{.layout{display:block}aside,.hero-actions,.search{display:none!important}main{padding:0;width:100%}.hero{background:#fff;color:#111;box-shadow:none;border:1px solid #ccc}.hero p,.hero .eyebrow{color:#333}body{background:#fff}.card,.step{break-inside:avoid}}
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">
+      <img src="../eagle.png" alt="CryptoScanTrader eagle mark">
+      <div><strong>CryptoScanTrader</strong><small>Practical User Guide</small></div>
+    </div>
+    <div class="nav-label">Get started</div>
+    <nav id="guide-nav">
+      <a href="#start">Welcome</a><a href="#first-run">First launch</a><a href="#market">Market scanner</a><a href="#settings">Data & settings</a>
+      <div class="nav-label">Use the tools</div>
+      <a href="#signals">Signals & risk</a><a href="#research">Backtesting & research</a><a href="#paper">Paper trading</a><a href="#bot">SmartEagle panel</a><a href="#learning">Learning center</a><a href="#performance">Performance & exports</a>
+      <div class="nav-label">Operate safely</div>
+      <a href="#security">Security</a><a href="#plans">Plans & access</a><a href="#troubleshooting">Troubleshooting</a><a href="#faq">FAQ</a>
+    </nav>
+    <div class="side-note">A disciplined workflow is more valuable than a crowded dashboard. Explore, test, review, and only then decide what deserves further attention.</div>
+  </aside>
+
+  <main>
+    <div class="topline"><span class="pill">USER GUIDE · Updated 17 December 2026</span><span>English edition · Desktop application</span></div>
+    <header class="hero" id="start">
+      <div class="eyebrow">See the market more clearly. Make decisions more carefully.</div>
+      <h1>Your workspace for crypto market research and disciplined trading practice.</h1>
+      <p>CryptoScanTrader brings market scanning, technical indicators, signal context, strategy research, simulation and learning tools into one desktop workspace. This guide shows you how to use each area and how to get more value by connecting the steps into a repeatable routine.</p>
+      <div class="hero-actions"><a class="btn" href="#first-run">Start with the basics</a><a class="btn secondary" href="#research">Explore strategy research</a></div>
+    </header>
+
+    <div class="quick-grid">
+      <div class="quick"><b>Scan</b><span>Review market conditions and candidate symbols.</span></div>
+      <div class="quick"><b>Understand</b><span>Read indicators, signal strength and risk context.</span></div>
+      <div class="quick"><b>Test</b><span>Compare rules with historical data and simulation.</span></div>
+      <div class="quick"><b>Improve</b><span>Review outcomes and research insights over time.</span></div>
+    </div>
+
+    <section id="first-run">
+      <h2>1. Install and launch</h2>
+      <p class="lead">The supported entry point is the desktop application. Use a current Python environment and keep the project folder intact.</p>
+      <div class="step"><div class="num">1</div><div><b>Install Python</b><p>Use Python 3.10 or newer. Ensure the installation includes Tkinter, which is required for the desktop interface.</p></div></div>
+      <div class="step"><div class="num">2</div><div><b>Install dependencies</b><p>Open PowerShell in the project directory and run:</p><p><code>py -3.11 -m venv .venv</code><br><code>.\.venv\Scripts\Activate.ps1</code><br><code>python -m pip install --upgrade pip</code><br><code>pip install -r requirements.txt</code></p></div></div>
+      <div class="step"><div class="num">3</div><div><b>Open the application</b><p>Run <code>python main.py</code>. Accept the informational-use disclaimer to continue. The application opens its graphical workspace; the supported mode is not headless trading.</p></div></div>
+      <div class="callout good"><strong>A useful first session</strong><p>Begin with public market data and the scanner. You can learn the workflow without adding exchange trading credentials. Optional data-provider keys are only needed for specific provider features or higher rate limits.</p></div>
+    </section>
+
+    <section id="market">
+      <h2>2. Read the market scanner</h2>
+      <p>The main table is designed to help you narrow a broad market into a manageable watchlist. Start with the overall market snapshot, then sort and filter the symbols that deserve a closer look.</p>
+      <div class="card-grid">
+        <article class="card"><h3>Market overview</h3><p>Review the BTC reference price, market trend context, dominance and the leading gainers and losers when data is available.</p></article>
+        <article class="card"><h3>Sortable market table</h3><p>Sort columns such as symbol, price changes, RSI, MACD, Bollinger width, ADX, volume-related metrics, signal, risk and available AI-related fields.</p></article>
+        <article class="card"><h3>Filters and search</h3><p>Use category, signal and risk filters, plus symbol search, to focus the table. Clear filters when you want to return to the full list.</p></article>
+        <article class="card"><h3>Simple Mode</h3><p>Use <b>View → Simple Mode</b> to reduce the visible columns. Turn it off when you need the full analytical context.</p></article>
+      </div>
+      <h3>A practical scanning routine</h3>
+      <ol><li>Press <b>Refresh Data</b> and wait for the status to complete.</li><li>Check the broad market context before focusing on individual coins.</li><li>Filter by signal or risk, then sort by the metric relevant to your research question.</li><li>Open a chart or inspect the symbol's indicators before drawing a conclusion.</li><li>Save a shortlist or export the filtered table if you want to review it later.</li></ol>
+      <div class="callout warn"><strong>Do not rank a coin by one column</strong><p>A strong signal label, a high score or a large price move is not enough on its own. Check data completeness, market regime, liquidity, risk and the timeframe behind the reading.</p></div>
+    </section>
+
+    <section id="settings">
+      <h2>3. Configure data sources and preferences</h2>
+      <p>Open <b>File → Settings</b>. The data-source selector supports CoinGecko, CoinMarketCap and Binance. Public market data endpoints may work without private exchange credentials.</p>
+      <div class="table-wrap"><table><thead><tr><th>Source</th><th>Typical use</th><th>Credential note</th></tr></thead><tbody>
+        <tr><td>CoinGecko</td><td>Market listings and market overview.</td><td>A key is optional and may help with rate limits.</td></tr>
+        <tr><td>CoinMarketCap</td><td>Market data through its API.</td><td>Requires a CoinMarketCap API key for the relevant API access.</td></tr>
+        <tr><td>Binance</td><td>Public market data and historical candles used by research tools.</td><td>Public market-data access does not require a trading key. Do not enter production trading credentials for research.</td></tr>
+      </tbody></table></div>
+      <p>Settings also include analytics limit, fetch count and signal-quality preference. Higher analytics limits can increase refresh time. A higher signal-quality threshold generally produces fewer candidates; it does not make any signal safe or certain.</p>
+      <p>Use the <b>Test</b> action beside a provider key to check the connection. If a provider is rate-limited or unavailable, try another supported source or reduce the requested data volume.</p>
+    </section>
+
+    <section id="signals">
+      <h2>4. Understand signals, indicators and risk</h2>
+      <p>Signals combine technical conditions and available market context to help prioritize research. They are analytical outputs, not instructions to buy or sell.</p>
+      <div class="card-grid">
+        <article class="card"><h3>Technical indicators</h3><p>RSI, MACD, Bollinger Bands, moving averages, ADX and other available measures describe different aspects of momentum, trend and volatility.</p></article>
+        <article class="card"><h3>Signal strength</h3><p>Signal quality settings control how much data completeness and confidence are required before a candidate is shown. Compare the signal with the underlying indicators.</p></article>
+        <article class="card"><h3>Risk assessment</h3><p>Risk labels summarize the application's current assessment. They are not a guarantee against loss and do not replace position sizing or independent risk limits.</p></article>
+        <article class="card"><h3>AI-related estimates</h3><p>If an AI win-rate or model field is shown, treat it as a model estimate for research only. It is not a calibrated probability of profit or a promise of future performance.</p></article>
+      </div>
+      <div class="callout"><strong>Read the explanation, not just the label</strong><p>For each candidate, ask: What indicator conditions are present? Is the broader market supportive? Is the data fresh and complete? What would invalidate the idea? A repeatable checklist helps prevent impulsive decisions.</p></div>
+    </section>
+
+    <section id="research">
+      <h2>5. Backtest and compare strategies</h2>
+      <p class="lead">Historical research is one of the most useful ways to challenge an idea before spending time on it. Use identical dates, symbols and cost assumptions when comparing strategies.</p>
+      <h3>Open the research tools</h3>
+      <p>Use <b>Tools → Backtest</b> for the performance/backtest view. The project also includes a Strategy Research Lab for comparing built-in strategies and custom rules against completed public Binance candles. Where the Research Lab entry is available in your build, it is intended for research only and does not use trading permissions.</p>
+      <h3>Recommended test sequence</h3>
+      <div class="step"><div class="num">1</div><div><b>Choose a liquid symbol and timeframe</b><p>Start with a small, clearly defined research question rather than testing many combinations at once.</p></div></div>
+      <div class="step"><div class="num">2</div><div><b>Set the date range and costs</b><p>Include commission and adverse slippage on both entry and exit. Use assumptions that are realistic for the venue and account tier you intend to study.</p></div></div>
+      <div class="step"><div class="num">3</div><div><b>Compare strategies on the same candles</b><p>Available rules include Advanced, Composite, Momentum, Mean Reversion, Trend Pullback, Breakout and indicator-based RSI, MACD, Bollinger and confluence strategies.</p></div></div>
+      <div class="step"><div class="num">4</div><div><b>Inspect more than net return</b><p>Review trade count, win rate, profit factor, maximum drawdown, Sharpe ratio, fees and performance across market regimes.</p></div></div>
+      <div class="step"><div class="num">5</div><div><b>Export and preserve the experiment</b><p>Save the JSON report together with the rule settings, symbol, timeframe, date range and software revision.</p></div></div>
+      <div class="callout warn"><strong>Historical results are not forecasts</strong><p>The current research engine is spot-long and single-position per symbol. It does not fully model order-book depth, market impact, partial fills, exchange outages or exact intrabar price paths. If stop and target are both touched in one candle, stop-loss is assumed first. A backtest cannot establish future profitability.</p></div>
+      <p>For detailed assumptions, see <a href="STRATEGY_RESEARCH_LAB.md">Strategy Research Lab</a> and <a href="ANALYSIS_VALIDATION.md">Analysis validation</a>.</p>
+    </section>
+
+    <section id="paper">
+      <h2>6. Practice with paper trading</h2>
+      <p>Paper trading is a simulation. It lets you examine how an idea behaves under the application's simulated entries, exits, balances, fees and recorded outcomes without sending a real order to an exchange.</p>
+      <ol><li>Use a signal or a strategy you have already researched.</li><li>Review the configured entry, stop-loss and take-profit assumptions.</li><li>Let the simulated position complete or close it using the simulator controls.</li><li>Inspect the trade history and net result, including fees.</li><li>Repeat across different market conditions instead of judging a strategy from one trade.</li></ol>
+      <div class="callout danger"><strong>Paper fills are not exchange fills</strong><p>Simulation does not reproduce live liquidity, queue position, spread changes, rejected orders or network interruptions. Never describe a paper result as a completed Binance trade.</p></div>
+    </section>
+
+    <section id="bot">
+      <h2>7. Explore the SmartEagle trading panel</h2>
+      <p>Where your current plan and application configuration provide access, open the SmartEagle Spot Trading Bot panel. Its tabs organize operational information rather than proving that live execution is ready.</p>
+      <div class="table-wrap"><table><thead><tr><th>Panel area</th><th>What to review</th></tr></thead><tbody>
+        <tr><td>Status</td><td>Balance and P&amp;L figures for the active environment, position count, bot log and recovery status.</td></tr>
+        <tr><td>Open Trades</td><td>Open simulated or connected-environment positions, entry/current prices, P&amp;L and protective levels. Confirm the environment before acting.</td></tr>
+        <tr><td>History</td><td>Closed trade records and CSV export for later review.</td></tr>
+        <tr><td>Quick Backtest</td><td>A lightweight strategy check. Do not confuse it with the more complete research workflow.</td></tr>
+        <tr><td>Signals</td><td>Signals observed by the bot and their displayed status.</td></tr>
+        <tr><td>Settings</td><td>Exchange selection, testnet option, risk parameters, strategy and signal preferences.</td></tr>
+      </tbody></table></div>
+      <p>The panel includes Start, Stop, Emergency Stop, Resume and exchange-recovery inspection controls. Learn what each control does before using it. Emergency Stop is intended to halt new entries; it is not a substitute for checking open orders and protective orders at the exchange.</p>
+      <div class="callout danger"><strong>Real-money execution is blocked in the current code</strong><p>Some bot controls or auto-trade labels may be visible in the interface, but the current safety implementation does not authorize real-money trading. Do not attempt to bypass a disabled control, change endpoints to production, or use production credentials to test the application.</p></div>
+      <p>For the limited read-only Binance Spot Testnet checks, follow <a href="EXCHANGE_OPERATIONS.md">Exchange operations</a>. Those checks do not submit or cancel orders and do not verify a complete order lifecycle.</p>
+    </section>
+
+    <section id="learning">
+      <h2>8. Use the Smart AI Learning Center</h2>
+      <p>Open <b>Tools → Learning Dashboard</b>. The dashboard helps you review recorded trading behavior and, when there is enough eligible data, train a shadow opportunity model.</p>
+      <div class="card-grid">
+        <article class="card"><h3>Overview</h3><p>Review learning summaries and recorded patterns as the available history grows.</p></article>
+        <article class="card"><h3>Active Rules</h3><p>Inspect active heuristic rules and deactivate a selected rule when appropriate.</p></article>
+        <article class="card"><h3>AI Insights</h3><p>Review observations generated from the recorded data. Insights depend on sample quality and quantity.</p></article>
+        <article class="card"><h3>Opportunities &amp; ML</h3><p>Review opportunity provenance and use <b>Train Shadow Model</b> to train and evaluate the separate research model when eligible samples are sufficient.</p></article>
+      </div>
+      <h3>Know what the model learns from</h3>
+      <ul><li><b>Observed scanner signals:</b> hypothetical outcomes for opportunities that were not necessarily traded.</li><li><b>Paper positions:</b> simulated outcomes from the paper engine.</li><li><b>Vetted backtest samples:</b> historical simulation records with suitable point-in-time features.</li><li><b>Verified completed exchange trades:</b> accepted only through an explicit trusted import process after reconciliation.</li></ul>
+      <div class="callout warn"><strong>Different sources are not interchangeable</strong><p>A missed signal is not a loss on a real position. A paper win is not a real fill. The model's shadow probabilities do not change scanner signals, paper entries or exchange execution. If the dashboard says there are too few eligible samples, wait for better data rather than forcing a conclusion.</p></div>
+      <p>See <a href="OPPORTUNITY_LEARNING.md">Opportunity learning</a> for the detailed source and validation rules.</p>
+    </section>
+
+    <section id="performance">
+      <h2>9. Review performance and keep records</h2>
+      <p>Open <b>Tools → Signal Performance</b> to review the recorded signal/trade performance view. Use its filters to focus the records, refresh when new data is available and export CSV when you need to analyze the results elsewhere.</p>
+      <p>The main scanner also supports <b>File → Save to Excel</b> for the currently filtered table. Exported files may contain account or activity information; store them securely and remove sensitive fields before sharing.</p>
+      <div class="callout good"><strong>Make each review actionable</strong><p>Record the date, symbol, timeframe, strategy version, entry and exit assumptions, fees, outcome and the reason you would keep or reject the setup. This turns the application from a signal viewer into a more disciplined research routine.</p></div>
+    </section>
+
+    <section id="security">
+      <h2>10. Security and safe operation</h2>
+      <ul><li>Never paste API secrets into chat, screenshots, issue trackers or source code.</li><li>Use dedicated Binance Spot Testnet credentials only for the documented sandbox checks.</li><li>Do not grant withdrawal permissions to any trading credential.</li><li>Do not use production API credentials with this application's Testnet procedures.</li><li>If a key may have been exposed, revoke or rotate it at the provider immediately.</li><li>Keep local databases, configuration, logs and exported trading records private.</li><li>Do not retry an ambiguous order operation blindly. Reconcile local state with exchange order and trade history.</li></ul>
+      <div class="callout danger"><strong>Local state is not a tamper-proof account ledger</strong><p>Some application and plan state is stored locally. A local status or activation record is not equivalent to a trusted server-side billing ledger or independent audit trail.</p></div>
+      <p>Read the full <a href="SECURITY.md">Security guide</a> before configuring exchange access.</p>
+    </section>
+
+    <section id="plans">
+      <h2>11. Free access and optional Premium features</h2>
+      <p>The application may show free-use limits, trial status and Premium access in its plan display. Some bot-panel access is gated by the current local plan status. If you are evaluating an upgrade, review the plan duration, exact price, payment network and current in-app terms before sending funds.</p>
+      <p>The payment interface describes USDT on TRON (TRC20) and transaction-hash verification. Activation state is stored locally on this device. Keep your transaction hash and verify the activation result; do not assume that a payment or a screenshot alone means access has been activated.</p>
+      <div class="callout warn"><strong>Choose based on the workflow you actually need</strong><p>Start with the scanner, settings, research and performance tools available in your current access level. Consider an upgrade only if the additional access solves a real need. No plan, feature or model can guarantee trading profits.</p></div>
+    </section>
+
+    <section id="troubleshooting">
+      <h2>12. Troubleshooting</h2>
+      <div class="faq">
+        <details><summary>The application does not open</summary><p>Confirm the virtual environment is active, dependencies installed successfully and Tkinter is available. Run <code>python main.py</code> from the project directory and review the terminal error.</p></details>
+        <details><summary>The scanner returns no data</summary><p>Check internet access, selected provider, rate limits and fetch count. Try another supported data source and reduce the requested volume. Cached data may be available when offline, but it can be stale.</p></details>
+        <details><summary>My API key test fails</summary><p>Check that the key belongs to the selected provider, has not been revoked and was copied without extra spaces. A public-data workflow may not require a private trading key.</p></details>
+        <details><summary>The bot panel is locked</summary><p>Bot access depends on the plan status recognized by the current application. Review the in-app plan information; do not edit local status files to bypass access controls.</p></details>
+        <details><summary>The learning model does not train</summary><p>Training may be skipped when eligible samples are too few, labels are imbalanced or validation requirements are not met. Continue collecting correctly sourced observations and review the reason shown by the dashboard.</p></details>
+        <details><summary>Can I test real Binance orders?</summary><p>Real-money execution is blocked. The documented Testnet preflight and stream smoke checks are read-only and do not test order placement. Do not switch them to production.</p></details>
+      </div>
+    </section>
+
+    <section id="faq">
+      <h2>13. Frequently asked questions</h2>
+      <div class="faq">
+        <details><summary>Does a BUY signal mean I should buy?</summary><p>No. It is an analytical candidate. Validate the market context, timeframe, data quality, risk, liquidity and your own trading plan.</p></details>
+        <details><summary>Does a high backtest return mean the strategy will work?</summary><p>No. Historical simulation can overfit and omits some live-market effects. Use chronological holdouts, walk-forward checks, cost sensitivity and paper-forward observation.</p></details>
+        <details><summary>Does the AI model place trades?</summary><p>No. The opportunity model is a shadow research model. Its outputs do not control scanner signals, paper entries or exchange execution.</p></details>
+        <details><summary>Do I need Binance API keys to research strategies?</summary><p>Public historical candles can be retrieved without trading credentials. The documented Testnet operator checks require dedicated Testnet credentials but are read-only.</p></details>
+        <details><summary>Where can I find more technical details?</summary><p>Use the <a href="README.md">project overview</a>, <a href="USER_GUIDE.md">text user guide</a>, <a href="STRATEGY_RESEARCH_LAB.md">research guide</a>, <a href="OPPORTUNITY_LEARNING.md">learning notes</a> and <a href="RELEASE_READINESS.md">release readiness</a>.</p></details>
+      </div>
+    </section>
+
+    <footer>
+      <b>CryptoScanTrader · User Guide</b><br>
+      Reviewed 17 December 2026. Interface labels and available access may vary by build. This guide describes documented application behavior and known verification limits; it is not investment advice, a performance promise or confirmation of production readiness.
+      <p><a href="../README.md">Project home</a> · <a href="README.md">Documentation index</a> · <a href="RELEASE_READINESS.md">Release readiness</a></p>
+    </footer>
+  </main>
+</div>
+<script>
+  const nav = document.getElementById('guide-nav');
+  const links = [...nav.querySelectorAll('a[href^="#"]')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          links.forEach(link => link.classList.toggle('active', link.getAttribute('href') === '#' + entry.target.id));
+        }
+      });
+    }, {rootMargin:'-18% 0px -70% 0px'});
+    sections.forEach(section => observer.observe(section));
+  }
+</script>
+</body>
+</html>
