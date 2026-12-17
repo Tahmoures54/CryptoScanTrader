@@ -628,6 +628,53 @@ class TradingBot:
                 protective_lists_available = False
                 errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
 
+        # Cross-check the exchange's complete open OCO list against the
+        # protective list IDs recorded for tracked positions. A per-ID status
+        # lookup alone cannot reveal extra/orphaned lists or list/symbol drift.
+        def normalize_market_symbol(value: Any) -> str:
+            return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+        open_oco_by_id: Dict[str, List[Dict[str, Any]]] = {}
+        for oco in protective_lists:
+            oco_id = str(oco.get("orderListId") or oco.get("order_list_id") or "")
+            if oco_id:
+                open_oco_by_id.setdefault(oco_id, []).append(oco)
+
+        expected_oco_ids: Dict[str, List[str]] = {}
+        for tracked_symbol, tracked_position in self.positions.items():
+            tracked_id = str(tracked_position.get("protection_order_list_id") or "")
+            if tracked_id:
+                expected_oco_ids.setdefault(tracked_id, []).append(str(tracked_symbol))
+
+        oco_list_errors: List[str] = []
+        for list_id, rows in open_oco_by_id.items():
+            if len(rows) > 1:
+                oco_list_errors.append(
+                    f"Exchange returned duplicate open protective OCO ID {list_id}"
+                )
+            if list_id not in expected_oco_ids:
+                oco_list_errors.append(
+                    f"Untracked open protective OCO list found on exchange: {list_id}"
+                )
+        for list_id, tracked_symbols in expected_oco_ids.items():
+            if len(tracked_symbols) > 1:
+                oco_list_errors.append(
+                    f"Protective OCO ID {list_id} is assigned to multiple tracked positions"
+                )
+        errors.extend(oco_list_errors)
+
+        untracked_open_ocos = [
+            {
+                "order_list_id": list_id,
+                "symbol": rows[0].get("symbol"),
+                "status": rows[0].get("listOrderStatus") or rows[0].get("listStatusType"),
+                "tracked_position_match": False,
+                "operator_review_required": True,
+            }
+            for list_id, rows in open_oco_by_id.items()
+            if list_id not in expected_oco_ids
+        ]
+
         known_orders = list(open_orders) + list(history)
         pending_report: List[Dict[str, Any]] = []
         for key, item in self.pending_orders.items():
@@ -719,19 +766,49 @@ class TradingBot:
                                 or raw_status.get("listStatusType")
                                 or "UNKNOWN"
                             ).upper()
-                            active = returned_id == protection_id and list_status == "EXECUTING"
+                            matching_open_rows = open_oco_by_id.get(protection_id, [])
+                            open_list_present = (
+                                len(matching_open_rows) == 1
+                                if protective_lists_available else None
+                            )
+                            exchange_symbol = (
+                                raw_status.get("symbol")
+                                or (matching_open_rows[0].get("symbol") if matching_open_rows else None)
+                            )
+                            symbol_matches = (
+                                normalize_market_symbol(exchange_symbol)
+                                == normalize_market_symbol(symbol)
+                                if exchange_symbol else None
+                            )
+                            active = (
+                                returned_id == protection_id
+                                and list_status == "EXECUTING"
+                                and open_list_present is True
+                                and symbol_matches is not False
+                            )
                             protection_report.update({
                                 "returned_order_list_id": returned_id or None,
                                 "status": list_status,
                                 "verified": returned_id == protection_id,
                                 "active": active,
+                                "present_in_open_oco_lists": open_list_present,
+                                "exchange_symbol": exchange_symbol,
+                                "symbol_matches": symbol_matches,
                                 "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
                             })
                             if returned_id != protection_id:
                                 errors.append(f"Protective OCO ID mismatch for {symbol}")
+                            elif protective_lists_available and open_list_present is False:
+                                errors.append(
+                                    f"Recorded protective OCO for {symbol} is absent from the exchange open-list snapshot"
+                                )
+                            elif symbol_matches is False:
+                                errors.append(
+                                    f"Protective OCO symbol mismatch for {symbol}: exchange returned {exchange_symbol}"
+                                )
                             elif not active:
                                 errors.append(
-                                    f"Protective OCO for {symbol} is not active (status={list_status})"
+                                    f"Protective OCO for {symbol} is not confirmed active in both status and open-list snapshots (status={list_status})"
                                 )
                         except Exception as exc:
                             protection_report["status"] = "query_failed"
@@ -764,6 +841,8 @@ class TradingBot:
             "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
             "protective_order_lists_available": protective_lists_available,
             "open_protective_order_lists": protective_lists,
+            "untracked_open_protective_order_lists": untracked_open_ocos,
+            "protective_oco_list_errors": oco_list_errors,
             "order_history_symbols_checked": symbols,
             "pending_orders": pending_report,
             "positions": position_report,
