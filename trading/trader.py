@@ -1108,7 +1108,18 @@ class TradingBot:
                 symbol, exchange_side, requested_qty, "close"
             )
         except Exception as e:
-            logger.error("Failed to close position for %s: %s", symbol, e)
+            # The prior OCO has already been canceled. The market-close request
+            # may or may not have reached Binance, so never retry or claim that
+            # the residual remains protected.
+            self.recovery_required = True
+            pos["protection_status"] = "close_submission_unknown"
+            pos["close_submission_error"] = str(e)[:300]
+            self._persist_state()
+            logger.critical(
+                "Close submission for %s is uncertain after OCO cancellation; "
+                "position retained and trading locked for exchange reconciliation: %s",
+                symbol, e,
+            )
             return
 
         executed_qty = float(order.get("executed_qty") or order.get("executed_quantity") or 0.0)
