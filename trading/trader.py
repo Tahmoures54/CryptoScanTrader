@@ -835,6 +835,8 @@ class TradingBot:
             raise ValueError("Invalid quote-currency balance.")
         equity = quote_balance
         fee_rate = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+        if not is_valid_number(fee_rate) or not 0.0 <= fee_rate < 1.0:
+            raise ValueError("Invalid trading fee; account equity cannot be estimated safely.")
         for symbol, position in self.positions.items():
             quantity = float(position.get("quantity", 0.0))
             if not is_valid_number(quantity) or quantity <= 0:
@@ -875,7 +877,7 @@ class TradingBot:
 
     def _check_daily_drawdown(self) -> bool:
         max_dd = float(getattr(self.config, "max_drawdown_percent", 10.0))
-        if not is_valid_number(max_dd) or max_dd <= 0:
+        if not is_valid_number(max_dd) or max_dd <= 0 or max_dd > 100:
             self.emergency_stop_trading("invalid_daily_loss_limit")
             return True
         try:
