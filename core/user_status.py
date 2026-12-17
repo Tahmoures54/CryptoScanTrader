@@ -13,6 +13,8 @@ Changes vs 2.0:
 """
 from __future__ import annotations
 
+import calendar
+import json
 import logging
 import os
 import re
@@ -23,6 +25,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.request import Request, urlopen
 
 from core.config import (
     AMOUNT_TOLERANCE,
@@ -371,10 +374,17 @@ def is_premium_active(
     device_id: Optional[str] = None,
     status: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    # A desktop-local plan field is never authoritative. Premium is denied
-    # until a central service issues and the client verifies a signed entitlement.
-    # This intentionally fails closed even if user_status.enc is edited locally.
-    return False
+    """Return whether the locally stored, device-bound Premium period is active.
+
+    This is intentionally a convenience gate, not a tamper-proof entitlement.
+    """
+    st = status if status is not None else load_user_status(device_id)
+    if st.get("status_integrity_error"):
+        return False
+    if st.get("plan") == "free":
+        return False
+    expiry = _parse_date(st.get("plan_expiry"))
+    return bool(expiry and _utc_today().date() <= expiry.date())
 
 def has_bot_access(
     device_id: Optional[str] = None,
@@ -476,14 +486,59 @@ def activate_premium_plan(
     *,
     tx_hash: Optional[str] = None,
 ) -> None:
-    """Disabled compatibility entry point; local activation cannot prove payment."""
+    """Compatibility entry point; a raw local call is never proof of payment."""
     if months not in VALID_PLAN_MONTHS:
         raise ValueError(
             f"Invalid plan duration: {months}. Must be one of {VALID_PLAN_MONTHS}."
         )
     raise PermissionError(
-        "Direct premium activation is disabled; use verify_usdt_transaction."
+        "Use verify_usdt_transaction so the blockchain transfer is checked first."
     )
+
+
+def _grant_verified_local_entitlement(
+    months: int,
+    tx_hash: str,
+    device_id: Optional[str] = None,
+) -> None:
+    """Persist a locally verified payment and entitlement as one locked operation.
+
+    This is a best-effort offline desktop ledger, not tamper-proof licensing:
+    a user controlling the machine can patch the client or its local state.
+    """
+    did = device_id or get_device_id()
+    normalized_hash = tx_hash.lower()
+    with _STATUS_LOCK, _cross_process_status_lock():
+        st = _read_raw(did)
+        if st and st.get("device_id") != did:
+            raise StatusIntegrityError("Existing user status belongs to another device.")
+        st = _normalize(st, did)
+        used = st.get("used_tx_hashes", [])
+        if not isinstance(used, list):
+            used = []
+        if normalized_hash in {str(item).lower() for item in used}:
+            raise ValueError("This transaction hash has already been used.")
+
+        today = _utc_today().date()
+        current_expiry = _parse_date(st.get("plan_expiry"))
+        base_date = current_expiry.date() if (
+            st.get("plan", "free") != "free"
+            and current_expiry is not None
+            and current_expiry.date() > today
+        ) else today
+        month_index = base_date.month - 1 + months
+        year = base_date.year + month_index // 12
+        month = month_index % 12 + 1
+        day = min(base_date.day, calendar.monthrange(year, month)[1])
+        expiry = datetime(year, month, day, tzinfo=timezone.utc)
+
+        used.append(normalized_hash)
+        st["used_tx_hashes"] = used
+        st["plan"] = f"{months}months"
+        st["plan_expiry"] = expiry.strftime("%Y-%m-%d")
+        st["last_system_time"] = time.time()
+        _write_raw(st, did)
+
 
 # ══════════════════════════════════════════════════════════════
 # Payment Verification
@@ -598,28 +653,64 @@ def _validate_tx_response(
         f"{expected_amount:.2f} USDT."
     )
 
+def _fetch_tronscan_transaction(tx_hash: str) -> Dict[str, Any]:
+    """Fetch one transaction from the public TronScan API (read-only)."""
+    url = f"https://apilist.tronscanapi.com/api/transaction-info?hash={tx_hash}"
+    request = Request(url, headers={"Accept": "application/json", "User-Agent": "CryptoScanTrader/1.0"})
+    with urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("TronScan returned an unexpected response.")
+    return payload
+
+
 def verify_usdt_transaction(
     tx_hash: str,
     months: int,
     fetch_func: Optional[Callable] = None,
     device_id: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """Fail closed: a desktop client must never grant Premium from a chain lookup.
+    """Verify a confirmed USDT TRC20 transfer and grant a local best-effort plan.
 
-    Blockchain parsing and local replay protection are not a subscription ledger.
-    The central service must verify the transfer, atomically consume its tx hash,
-    write the entitlement, and issue a signed license before Premium can be enabled.
-    No local state is changed by this compatibility entry point.
+    The local replay list prevents accidental reuse on this installation only.
+    It cannot stop a determined user from modifying the desktop application or
+    copying/rewriting local files. There is deliberately no paid server dependency.
     """
     tx_hash = (tx_hash or "").strip()
     if not re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
         return False, "Transaction hash must contain exactly 64 hexadecimal characters."
     if months not in VALID_PLAN_MONTHS:
         return False, f"Invalid months: {months}."
-    return False, (
-        "Central Premium verification is not configured. Local activation is disabled; "
-        "do not send a payment until the central subscription service is available."
-    )
+
+    did = device_id or get_device_id()
+    try:
+        # Check local replay before making a network request.
+        current = load_user_status(did)
+        if current.get("status_integrity_error"):
+            return False, "Local account data failed its integrity check; payment was not activated."
+        used = current.get("used_tx_hashes", [])
+        if isinstance(used, list) and tx_hash.lower() in {str(item).lower() for item in used}:
+            return False, "This transaction hash has already been used on this device."
+
+        if fetch_func is None:
+            response = _fetch_tronscan_transaction(tx_hash)
+        else:
+            response = fetch_func(tx_hash)
+        expected_amount = _PLAN_PRICE_MAP[months]
+        valid, reason = _validate_tx_response(response, expected_amount, tx_hash)
+        if not valid:
+            return False, reason
+
+        # The grant helper checks the replay list again while holding the
+        # cross-process lock, preventing two app instances racing on one device.
+        _grant_verified_local_entitlement(months, tx_hash, did)
+        return True, "Payment verified. Premium is now active on this device."
+    except (OSError, TimeoutError, ValueError, StatusIntegrityError) as exc:
+        logger.warning("Local Premium verification failed: %s", exc)
+        return False, str(exc) or "Payment verification failed."
+    except Exception as exc:
+        logger.exception("Unexpected local Premium verification error.")
+        return False, f"Could not verify the transaction: {exc}"
 
 def verify_usdt_transaction_gui(
     tx_hash: str,
