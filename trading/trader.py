@@ -695,34 +695,44 @@ class TradingBot:
                 "status": "not_recorded" if not protection_id else "unverified",
                 "verified": False,
             }
-            if protection_id:
-                status_reader = getattr(self.exchange, "get_protective_oco_status", None)
-                if not callable(status_reader):
-                    protection_report["status"] = "status_api_unsupported"
-                    errors.append(f"Protective OCO status query unsupported for {symbol}")
+            if str(getattr(self.config, "exchange", "")).lower() == "binance":
+                if not protection_id:
+                    errors.append(f"No recorded protective OCO ID for tracked position {symbol}")
+                    protection_report["status"] = "not_recorded"
                 else:
-                    try:
-                        raw_status = status_reader(symbol, protection_id)
-                        returned_id = str(raw_status.get("orderListId") or "")
-                        list_status = str(
-                            raw_status.get("listOrderStatus")
-                            or raw_status.get("listStatusType")
-                            or "UNKNOWN"
-                        )
-                        protection_report.update({
-                            "returned_order_list_id": returned_id or None,
-                            "status": list_status,
-                            "verified": returned_id == protection_id,
-                            "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
-                        })
-                        if returned_id != protection_id:
-                            errors.append(f"Protective OCO ID mismatch for {symbol}")
-                    except Exception as exc:
-                        protection_report["status"] = "query_failed"
-                        protection_report["error"] = str(exc)[:200]
-                        errors.append(
-                            f"Protective OCO status query failed for {symbol}: {str(exc)[:200]}"
-                        )
+                    status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                    if not callable(status_reader):
+                        protection_report["status"] = "status_api_unsupported"
+                        errors.append(f"Protective OCO status query unsupported for {symbol}")
+                    else:
+                        try:
+                            raw_status = status_reader(symbol, protection_id)
+                            returned_id = str(raw_status.get("orderListId") or "")
+                            list_status = str(
+                                raw_status.get("listOrderStatus")
+                                or raw_status.get("listStatusType")
+                                or "UNKNOWN"
+                            ).upper()
+                            active = returned_id == protection_id and list_status == "EXECUTING"
+                            protection_report.update({
+                                "returned_order_list_id": returned_id or None,
+                                "status": list_status,
+                                "verified": returned_id == protection_id,
+                                "active": active,
+                                "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
+                            })
+                            if returned_id != protection_id:
+                                errors.append(f"Protective OCO ID mismatch for {symbol}")
+                            elif not active:
+                                errors.append(
+                                    f"Protective OCO for {symbol} is not active (status={list_status})"
+                                )
+                        except Exception as exc:
+                            protection_report["status"] = "query_failed"
+                            protection_report["error"] = str(exc)[:200]
+                            errors.append(
+                                f"Protective OCO status query failed for {symbol}: {str(exc)[:200]}"
+                            )
             position_report.append({
                 "symbol": symbol,
                 "local_quantity": position.get("quantity"),
