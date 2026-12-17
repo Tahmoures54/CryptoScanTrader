@@ -392,34 +392,45 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Balances (improved)
     # ------------------------------------------------------------------
-    def get_balances(self) -> Dict[str, float]:
-        """
-        Retrieve available (free) balances for all assets.
-        Falls back to total balance only if free is completely missing.
-        """
-        try:
-            b = self._call(self.exchange.fetch_balance)
-        except Exception:
-            b = self._call(self.exchange.fetch_balance, {})
-
-        free = b.get("free")
-        if free is None or not isinstance(free, dict):
-            # Use total as last resort
-            total = b.get("total") or {}
-            logger.warning("No 'free' balance found; using 'total' (may include locked funds)")
-            balance_source = total
-        else:
-            balance_source = free
-
-        out: Dict[str, float] = {}
-        for asset, amount in balance_source.items():
+    @staticmethod
+    def _normalize_balance_map(values: Any) -> Dict[str, float]:
+        normalized: Dict[str, float] = {}
+        if not isinstance(values, dict):
+            return normalized
+        for asset, amount in values.items():
             if amount is None:
                 continue
             try:
-                out[str(asset).upper()] = float(amount)
-            except Exception:
+                value = float(amount)
+                if value >= 0 and value == value and value not in (float("inf"), float("-inf")):
+                    normalized[str(asset).upper()] = value
+            except (TypeError, ValueError):
                 continue
-        return out
+        return normalized
+
+    def get_balance_snapshot(self) -> Dict[str, Dict[str, float]]:
+        """Return free, used and total balances for safe read-only reconciliation."""
+        try:
+            raw = self._call(self.exchange.fetch_balance)
+        except Exception:
+            raw = self._call(self.exchange.fetch_balance, {})
+        if not isinstance(raw, dict):
+            raise RuntimeError("Exchange returned an invalid account-balance payload.")
+        free = self._normalize_balance_map(raw.get("free"))
+        used = self._normalize_balance_map(raw.get("used"))
+        total = self._normalize_balance_map(raw.get("total"))
+        if not total:
+            # Some CCXT adapters omit total while providing free and used.
+            assets = set(free) | set(used)
+            total = {asset: free.get(asset, 0.0) + used.get(asset, 0.0) for asset in assets}
+        if not free and not used and not total:
+            raise RuntimeError("Exchange returned no usable account-balance fields.")
+        return {"free": free, "used": used, "total": total}
+
+    def get_balances(self) -> Dict[str, float]:
+        """Return available free balances, preserving the ExchangeBase contract."""
+        snapshot = self.get_balance_snapshot()
+        return snapshot["free"] or snapshot["total"]
 
     def get_balance(self, currency: str) -> float:
         c = (currency or "").strip().upper()
