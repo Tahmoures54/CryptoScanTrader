@@ -333,6 +333,7 @@ class SimulatorClient(ExchangeBase):
         native_sec = self.history_interval_ms / 1000.0
 
         with self.lock:
+            advanced = False
             for symbol in self.symbols:
                 last_update = self._last_price_update_ts.get(symbol, 0.0)
                 if (now_wall - last_update) < native_sec:
@@ -363,8 +364,11 @@ class SimulatorClient(ExchangeBase):
                     "volume": random.uniform(10, 1_000),
                 })
                 self._last_price_update_ts[symbol] = now_wall
+                advanced = True
 
-            self.current_time += interval_ms
+            # Simulated time advances only when a new native candle is appended.
+            if advanced:
+                self.current_time += interval_ms
             self._match_orders()
 
     def force_update_prices(self, interval_ms: Optional[int] = None) -> None:
@@ -439,7 +443,7 @@ class SimulatorClient(ExchangeBase):
         if self.balances.get(quote, 0.0) >= total:
             self.balances[quote] -= total
             self.balances[base]  += qty
-            self._fill_order(order, price, qty)
+            self._fill_order(order, price, qty, fee)
         else:
             order["status"] = "canceled"
 
@@ -453,14 +457,18 @@ class SimulatorClient(ExchangeBase):
         if self.balances.get(base, 0.0) >= qty:
             self.balances[base]  -= qty
             self.balances[quote] += net
-            self._fill_order(order, price, qty)
+            self._fill_order(order, price, qty, fee)
         else:
             order["status"] = "canceled"
 
-    def _fill_order(self, order: Dict, price: float, qty: float) -> None:
+    def _fill_order(self, order: Dict, price: float, qty: float, fee: float = 0.0) -> None:
         order["status"]         = "filled"
         order["executed_price"] = price
         order["executed_qty"]   = qty
+        order["fee"]            = {
+            "cost": float(fee),
+            "currency": self._get_quote_asset(order["symbol"]),
+        }
         order["update_time"]    = self.current_time
 
     # ──────────────────────────────────────────────────────────────────
