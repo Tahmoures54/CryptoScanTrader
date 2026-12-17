@@ -11,7 +11,7 @@ The learning subsystem records market opportunities and outcomes with explicit p
 
 These sources are not equivalent observations. A signal that was never traded is a hypothetical label, a paper position is a simulated execution, a backtest is a historical model output, and an exchange fill is an execution record. Keep source identity and outcome semantics visible in analysis.
 
-The opportunity table accepts only the documented source categories. Live exchange trade history is not automatically scraped from an account by the model.
+The opportunity table's source constraint permits only `signal`, `paper`, and `backtest`. Verified real exchange fills are maintained separately and can replace a linked hypothetical opportunity label; they are not silently inserted as another signal or paper sample. Live exchange trade history is not automatically scraped from an account by the model.
 
 ## Opportunity lifecycle
 
