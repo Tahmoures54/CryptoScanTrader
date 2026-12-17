@@ -694,8 +694,14 @@ def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
     assert inactive_report["positions"][0]["protective_oco"]["active"] is False
     assert restored.recovery_required is True
 
+    restored.exchange.get_open_protective_ocos.return_value = [{
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+    }]
     restored.exchange.get_protective_oco_status.return_value = {
         "orderListId": 98765,
+        "symbol": "BTCUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
     }
@@ -800,4 +806,100 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
     assert bot.positions["BTC/USDT"]["protection_status"] == "active"
     assert bot.positions["BTC/USDT"]["protection_order_list_id"] == "98766"
     assert bot.exchange.place_protective_oco.call_args.kwargs["quantity"] == pytest.approx(0.01)
+    assert bot.recovery_required is True
+
+
+def test_recovery_reports_untracked_open_protective_oco_without_canceling_it(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "symbol": "BTCUSDT", "listOrderStatus": "EXECUTING"},
+        {"orderListId": 22222, "symbol": "ETHUSDT", "listOrderStatus": "EXECUTING"},
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["untracked_open_protective_order_lists"] == [{
+        "order_list_id": "22222",
+        "symbol": "ETHUSDT",
+        "status": "EXECUTING",
+        "tracked_position_match": False,
+        "operator_review_required": True,
+    }]
+    assert any("Untracked open protective OCO" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_recovery_requires_recorded_oco_to_exist_in_open_list_snapshot(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = []
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+
+    report = bot.inspect_recovery()
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["verified"] is True
+    assert protection["present_in_open_oco_lists"] is False
+    assert protection["active"] is False
+    assert any("absent from the exchange open-list snapshot" in error for error in report["errors"])
+    assert bot.recovery_required is True
+
+
+def test_recovery_rejects_protective_oco_symbol_mismatch(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "symbol": "ETHUSDT", "listOrderStatus": "EXECUTING"}
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "ETHUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+    }
+
+    report = bot.inspect_recovery()
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["present_in_open_oco_lists"] is True
+    assert protection["symbol_matches"] is False
+    assert protection["active"] is False
+    assert any("symbol mismatch" in error for error in report["errors"])
     assert bot.recovery_required is True
