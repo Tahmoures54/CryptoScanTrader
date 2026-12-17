@@ -591,6 +591,91 @@ class TradingBot:
                 },
             }
 
+
+    def mark_binance_user_stream_connected(self) -> None:
+        """Record a transport's successful authenticated subscription callback."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
+            getattr(self.config, "testnet", False)
+        ):
+            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+        self.binance_user_stream_state["connected"] = True
+        self.binance_user_stream_state["last_error"] = None
+        self._persist_state()
+
+    def mark_binance_user_stream_disconnected(self, reason: str = "connection_lost") -> None:
+        """Fail closed on stream loss; REST reconciliation is required before resume."""
+        self.binance_user_stream_state = mark_user_stream_disconnected(
+            self.binance_user_stream_state, reason
+        )
+        if self.positions or self.pending_orders:
+            self.recovery_required = True
+        self._persist_state()
+
+    def handle_binance_user_stream_event(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Accept a decoded stream event as evidence, never as a position mutation."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
+            getattr(self.config, "testnet", False)
+        ):
+            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+        updated, result = ingest_user_stream_event(
+            self.binance_user_stream_state, payload
+        )
+        self.binance_user_stream_state = updated
+        if not result.get("accepted"):
+            return result
+
+        event_type = result.get("event_type")
+        if event_type == "eventStreamTerminated":
+            self.mark_binance_user_stream_disconnected(
+                "exchange_event_stream_terminated"
+            )
+            return result
+
+        self.binance_user_stream_state["connected"] = True
+        order_list_id = str(result.get("order_list_id") or "")
+        tracked_list_ids = {
+            str(position.get("protection_order_list_id") or "")
+            for position in self.positions.values()
+        }
+        pending_order_ids = {
+            str(item.get("order_id") or "")
+            for item in self.pending_orders.values()
+        }
+        pending_client_ids = {
+            str(item.get("client_order_id") or "")
+            for item in self.pending_orders.values()
+        }
+        event = payload.get("event") if isinstance(payload, dict) and isinstance(
+            payload.get("event"), dict
+        ) else payload
+        event_order_id = str(event.get("i") or "") if isinstance(event, dict) else ""
+        event_client_id = str(event.get("c") or "") if isinstance(event, dict) else ""
+        event_symbol = str(event.get("s") or "").replace("/", "").upper() if isinstance(event, dict) else ""
+        relevant = (
+            (order_list_id and order_list_id in tracked_list_ids)
+            or event_order_id in pending_order_ids
+            or event_client_id in pending_client_ids
+            or (
+                event_type == "listStatus"
+                and any(
+                    str(symbol).replace("/", "").upper() == event_symbol
+                    for symbol in self.positions
+                )
+            )
+        )
+        if relevant:
+            self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.recovery_required = True
+            for position in self.positions.values():
+                if str(position.get("protection_order_list_id") or "") == order_list_id:
+                    position["protection_status"] = "stream_event_pending_rest_reconciliation"
+            self._persist_state()
+            result["requires_reconciliation"] = True
+            result["recovery_required"] = True
+        else:
+            self._persist_state()
+        return result
+
     def inspect_recovery(self) -> Dict[str, Any]:
         """
         Read-only reconciliation snapshot. This method never clears local state,
@@ -958,6 +1043,22 @@ class TradingBot:
             "balances_available": not any(e.startswith("Balance query") for e in errors),
             "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
             "protective_order_lists_available": protective_lists_available,
+            "binance_user_stream": {
+                "connected": bool(self.binance_user_stream_state.get("connected")),
+                "last_event_at": self.binance_user_stream_state.get("last_event_at"),
+                "last_event_time": self.binance_user_stream_state.get("last_event_time"),
+                "last_disconnect_at": self.binance_user_stream_state.get("last_disconnect_at"),
+                "disconnect_reason": self.binance_user_stream_state.get("disconnect_reason"),
+                "needs_rest_reconciliation": bool(
+                    self.binance_user_stream_state.get("needs_rest_reconciliation")
+                ),
+                "tracked_order_event_count": len(
+                    self.binance_user_stream_state.get("orders") or {}
+                ),
+                "tracked_order_list_event_count": len(
+                    self.binance_user_stream_state.get("order_lists") or {}
+                ),
+            },
             "open_protective_order_lists": protective_lists,
             "untracked_open_protective_order_lists": untracked_open_ocos,
             "protective_oco_list_errors": oco_list_errors,
