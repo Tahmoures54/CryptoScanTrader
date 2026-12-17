@@ -1072,6 +1072,12 @@ class TradingBot:
                 logger.error("Error checking position %s: %s", symbol, e)
 
     def _close_position(self, symbol: str, reason: str = "manual") -> None:
+        # Serialize the complete cancel-close-reprotect lifecycle. The lock is
+        # re-entrant because order submission also acquires it.
+        with self._order_submission_lock:
+            self._close_position_serialized(symbol, reason)
+
+    def _close_position_serialized(self, symbol: str, reason: str = "manual") -> None:
         with self.lock:
             pos = self.positions.get(symbol)
         if not pos:
@@ -1125,6 +1131,30 @@ class TradingBot:
                 "Close submission for %s is uncertain after OCO cancellation; "
                 "position retained and trading locked for exchange reconciliation: %s",
                 symbol, e,
+            )
+            return
+
+        order_status = str(order.get("status") or "").strip().lower()
+        terminal_statuses = {
+            "closed", "filled", "canceled", "cancelled", "expired", "rejected"
+        }
+        if order_status not in terminal_statuses:
+            self.recovery_required = True
+            with self.lock:
+                pos["protection_status"] = "close_order_nonterminal"
+                pos["close_order_uncertain"] = {
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                    "requested_qty": requested_qty,
+                    "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
+                }
+                if intent_key in self.pending_orders:
+                    self.pending_orders[intent_key]["status"] = "execution_unknown"
+            self._persist_state()
+            logger.critical(
+                "Close order for %s is not terminal (status=%s); position and PnL "
+                "are unchanged pending exchange reconciliation.",
+                symbol, order_status or "UNKNOWN",
             )
             return
 
@@ -1192,7 +1222,7 @@ class TradingBot:
 
         if not fully_closed:
             status = str(order.get("status") or "").lower()
-            is_terminal_fill = status in ("closed", "filled")
+            is_terminal_fill = status in ("closed", "filled", "canceled", "cancelled", "expired", "rejected")
             if (
                 str(getattr(self.config, "exchange", "")).lower() == "binance"
                 and is_terminal_fill
