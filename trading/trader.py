@@ -769,7 +769,9 @@ class TradingBot:
             )
             return result
 
-        self.binance_user_stream_state["connected"] = True
+        # Only the transport on_connected callback may establish an authenticated
+        # socket state. A queued/late event can arrive after disconnect and must
+        # never resurrect the connection flag or bypass the entry guard.
         order_list_id = str(result.get("order_list_id") or "")
         tracked_list_ids = {
             str(position.get("protection_order_list_id") or "")
