@@ -577,7 +577,7 @@ class TradingBot:
             was_running = self.running
             self.running = False
             self._stop_event.set()
-            stream_client = self._binance_user_stream_client
+            stream_client = getattr(self, "_binance_user_stream_client", None)
             self._binance_user_stream_client = None
         if stream_client is not None:
             stream_client.stop(timeout=5)
