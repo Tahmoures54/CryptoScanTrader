@@ -315,6 +315,26 @@ class TradingBot:
                 exc,
             )
 
+    def _require_bot_access(self) -> None:
+        """Re-check local entitlement before starting or submitting new entries.
+
+        Exit orders deliberately bypass this guard so expiry can never prevent
+        reducing existing exposure.
+        """
+        try:
+            from core.user_status import has_bot_access
+
+            allowed = bool(has_bot_access())
+        except Exception as exc:
+            raise RuntimeError(
+                "Unable to verify bot access; new trading is blocked."
+            ) from exc
+        if not allowed:
+            raise PermissionError(
+                "Bot access is not active. Renew Premium or activate the bot trial "
+                "before starting or placing new entries."
+            )
+
     def _submit_order_with_intent(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
@@ -328,6 +348,9 @@ class TradingBot:
         self, symbol: str, side: str, quantity: float, intent: str
     ):
         """Persist an idempotent order intent before sending any exchange request."""
+        # Revalidate at the execution boundary; closing orders remain available.
+        if intent != "close":
+            self._require_bot_access()
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
         with self.lock:
@@ -546,6 +569,7 @@ class TradingBot:
                 )
             if self.running:
                 return
+            self._require_bot_access()
             self._stop_event.clear()
             self.running = True
             if (
@@ -1711,6 +1735,14 @@ class TradingBot:
     # ──────────────────────────────────────────────────────────────────
 
     def _process_pending_orders(self) -> None:
+        if not self.pending_orders:
+            return
+        try:
+            self._require_bot_access()
+        except (PermissionError, RuntimeError) as exc:
+            # Keep confirmations queued until access can be verified again.
+            logger.warning("Pending entries paused: %s", exc)
+            return
         now = datetime.now()
         for order_id, order in list(self.pending_orders.items()):
 
