@@ -35,6 +35,12 @@ from learning.learner import TradeLearner
 
 from .bot_config import BotConfig, load_config, validate_config
 from .exchange_base import ExchangeBase
+from .binance_user_stream import (
+    ingest_user_stream_event,
+    mark_user_stream_disconnected,
+    new_user_stream_state,
+)
+from .binance_user_stream_transport import BinanceSpotTestnetUserStream
 from .utils import (
     calculate_position_size,
     calculate_stop_loss,
@@ -137,6 +143,8 @@ class TradingBot:
         self.daily_start_equity: Optional[float] = None
         self.recovery_required = False
         self.recovery_report: Optional[Dict[str, Any]] = None
+        self.binance_user_stream_state = new_user_stream_state()
+        self._binance_user_stream_client = None
         self.state_file = self._resolve_state_file()
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
@@ -232,6 +240,9 @@ class TradingBot:
             "emergency_stop_reason": str(getattr(self, "emergency_stop_reason", "")),
             "daily_risk_date": getattr(self, "daily_risk_date", None),
             "daily_start_equity": getattr(self, "daily_start_equity", None),
+            "binance_user_stream": getattr(
+                self, "binance_user_stream_state", new_user_stream_state()
+            ),
         }
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -270,11 +281,26 @@ class TradingBot:
             self.daily_risk_date = state.get("daily_risk_date")
             baseline = state.get("daily_start_equity")
             self.daily_start_equity = float(baseline) if baseline is not None else None
+            stream_state = state.get("binance_user_stream", {})
+            if not isinstance(stream_state, dict):
+                raise ValueError("Invalid persisted Binance user-stream state")
+            self.binance_user_stream_state = {
+                **new_user_stream_state(),
+                **stream_state,
+            }
+            was_connected = bool(self.binance_user_stream_state.get("connected"))
+            self.binance_user_stream_state["connected"] = False
+            if was_connected:
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
             if self.daily_start_equity is not None and (
                 not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
             ):
                 raise ValueError("Invalid persisted daily equity baseline")
-            self.recovery_required = bool(self.positions or self.pending_orders)
+            self.recovery_required = bool(
+                self.positions
+                or self.pending_orders
+                or self.binance_user_stream_state.get("needs_rest_reconciliation")
+            )
             if self.recovery_required:
                 logger.critical(
                     "Recovered %d position(s) and %d pending item(s). "
@@ -308,6 +334,23 @@ class TradingBot:
             if side.lower() == "buy":
                 if self.recovery_required:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
+                if (
+                    str(getattr(self.config, "exchange", "")).lower() == "binance"
+                    and bool(getattr(self.config, "testnet", False))
+                    and (
+                        not bool(
+                            getattr(self, "binance_user_stream_state", {}).get("connected", False)
+                        )
+                        or bool(
+                            getattr(self, "binance_user_stream_state", {}).get(
+                                "needs_rest_reconciliation", False
+                            )
+                        )
+                    )
+                ):
+                    raise RuntimeError(
+                        "Binance Spot Testnet user stream is not authenticated or requires REST reconciliation; new entries are disabled."
+                    )
                 if getattr(self, "emergency_stop", False):
                     raise RuntimeError("Emergency stop is active; new entries are disabled.")
                 if symbol in self.positions:
@@ -505,6 +548,22 @@ class TradingBot:
                 return
             self._stop_event.clear()
             self.running = True
+            if (
+                str(getattr(self.config, "exchange", "")).lower() == "binance"
+                and bool(getattr(self.config, "testnet", False))
+            ):
+                if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
+                    self.running = False
+                    raise RuntimeError("Binance Spot Testnet user stream requires API credentials.")
+                if self._binance_user_stream_client is None:
+                    self._binance_user_stream_client = BinanceSpotTestnetUserStream(
+                        api_key=self.config.api_key,
+                        api_secret=self.config.api_secret,
+                        on_event=self.handle_binance_user_stream_event,
+                        on_connected=self.mark_binance_user_stream_connected,
+                        on_disconnected=self.mark_binance_user_stream_disconnected,
+                    )
+                self._binance_user_stream_client.start()
             self.thread  = threading.Thread(
                 target=self._run_loop_guarded,
                 daemon=True,
@@ -515,16 +574,21 @@ class TradingBot:
 
     def stop(self) -> None:
         with self.lock:
-            if not self.running:
-                return
+            was_running = self.running
             self.running = False
             self._stop_event.set()
+            stream_client = getattr(self, "_binance_user_stream_client", None)
+            self._binance_user_stream_client = None
+        if stream_client is not None:
+            stream_client.stop(timeout=5)
         if (
             self.thread
             and self.thread.is_alive()
             and self.thread != threading.current_thread()
         ):
             self.thread.join(timeout=10)
+        if not was_running and stream_client is None:
+            return
         # Never discard exchange-related state on stop. Positions may still be
         # open on the exchange; clearing this cache would make them invisible.
         with self.lock:
@@ -561,7 +625,109 @@ class TradingBot:
                     bool(self.recovery_report.get("complete"))
                     if self.recovery_report else False
                 ),
+                "binance_user_stream": {
+                    "connected": bool(getattr(self, "binance_user_stream_state", {}).get("connected")),
+                    "last_event_at": getattr(self, "binance_user_stream_state", {}).get("last_event_at"),
+                    "last_disconnect_at": getattr(self, "binance_user_stream_state", {}).get("last_disconnect_at"),
+                    "needs_rest_reconciliation": bool(
+                        getattr(self, "binance_user_stream_state", {}).get("needs_rest_reconciliation")
+                    ),
+                },
             }
+
+
+    def mark_binance_user_stream_connected(self) -> None:
+        """Record a transport's successful authenticated subscription callback."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
+            getattr(self.config, "testnet", False)
+        ):
+            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+        self.binance_user_stream_state["connected"] = True
+        self.binance_user_stream_state["last_error"] = None
+        # A clean reconnect is sufficient only when there was no tracked
+        # exposure or pending intent during the gap. Otherwise REST recovery
+        # remains mandatory and is never cleared by the socket callback.
+        if (
+            not self.positions
+            and not self.pending_orders
+            and not self.recovery_required
+        ):
+            self.binance_user_stream_state["needs_rest_reconciliation"] = False
+        self._persist_state()
+
+    def mark_binance_user_stream_disconnected(self, reason: str = "connection_lost") -> None:
+        """Fail closed on stream loss; REST reconciliation is required before resume."""
+        self.binance_user_stream_state = mark_user_stream_disconnected(
+            self.binance_user_stream_state, reason
+        )
+        if self.positions or self.pending_orders:
+            self.recovery_required = True
+        self._persist_state()
+
+    def handle_binance_user_stream_event(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Accept a decoded stream event as evidence, never as a position mutation."""
+        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
+            getattr(self.config, "testnet", False)
+        ):
+            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+        updated, result = ingest_user_stream_event(
+            self.binance_user_stream_state, payload
+        )
+        self.binance_user_stream_state = updated
+        if not result.get("accepted"):
+            return result
+
+        event_type = result.get("event_type")
+        if event_type in {"eventStreamTerminated", "serverShutdown"}:
+            self.mark_binance_user_stream_disconnected(
+                "exchange_" + str(event_type)
+            )
+            return result
+
+        self.binance_user_stream_state["connected"] = True
+        order_list_id = str(result.get("order_list_id") or "")
+        tracked_list_ids = {
+            str(position.get("protection_order_list_id") or "")
+            for position in self.positions.values()
+        }
+        pending_order_ids = {
+            str(item.get("order_id") or "")
+            for item in self.pending_orders.values()
+        }
+        pending_client_ids = {
+            str(item.get("client_order_id") or "")
+            for item in self.pending_orders.values()
+        }
+        event = payload.get("event") if isinstance(payload, dict) and isinstance(
+            payload.get("event"), dict
+        ) else payload
+        event_order_id = str(event.get("i") or "") if isinstance(event, dict) else ""
+        event_client_id = str(event.get("c") or "") if isinstance(event, dict) else ""
+        event_symbol = str(event.get("s") or "").replace("/", "").upper() if isinstance(event, dict) else ""
+        relevant = (
+            (order_list_id and order_list_id in tracked_list_ids)
+            or event_order_id in pending_order_ids
+            or event_client_id in pending_client_ids
+            or (
+                event_type == "listStatus"
+                and any(
+                    str(symbol).replace("/", "").upper() == event_symbol
+                    for symbol in self.positions
+                )
+            )
+        )
+        if relevant:
+            self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.recovery_required = True
+            for position in self.positions.values():
+                if str(position.get("protection_order_list_id") or "") == order_list_id:
+                    position["protection_status"] = "stream_event_pending_rest_reconciliation"
+            self._persist_state()
+            result["requires_reconciliation"] = True
+            result["recovery_required"] = True
+        else:
+            self._persist_state()
+        return result
 
     def inspect_recovery(self) -> Dict[str, Any]:
         """
@@ -569,6 +735,8 @@ class TradingBot:
         cancels orders, or resumes trading. An operator must decide what each
         exchange-side order/fill represents before exposure can be changed.
         """
+        if not hasattr(self, "binance_user_stream_state"):
+            self.binance_user_stream_state = new_user_stream_state()
         if not self.recovery_required:
             report = {
                 "complete": True,
@@ -627,6 +795,53 @@ class TradingBot:
             except Exception as exc:
                 protective_lists_available = False
                 errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
+
+        # Cross-check the exchange's complete open OCO list against the
+        # protective list IDs recorded for tracked positions. A per-ID status
+        # lookup alone cannot reveal extra/orphaned lists or list/symbol drift.
+        def normalize_market_symbol(value: Any) -> str:
+            return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+        open_oco_by_id: Dict[str, List[Dict[str, Any]]] = {}
+        for oco in protective_lists:
+            oco_id = str(oco.get("orderListId") or oco.get("order_list_id") or "")
+            if oco_id:
+                open_oco_by_id.setdefault(oco_id, []).append(oco)
+
+        expected_oco_ids: Dict[str, List[str]] = {}
+        for tracked_symbol, tracked_position in self.positions.items():
+            tracked_id = str(tracked_position.get("protection_order_list_id") or "")
+            if tracked_id:
+                expected_oco_ids.setdefault(tracked_id, []).append(str(tracked_symbol))
+
+        oco_list_errors: List[str] = []
+        for list_id, rows in open_oco_by_id.items():
+            if len(rows) > 1:
+                oco_list_errors.append(
+                    f"Exchange returned duplicate open protective OCO ID {list_id}"
+                )
+            if list_id not in expected_oco_ids:
+                oco_list_errors.append(
+                    f"Untracked open protective OCO list found on exchange: {list_id}"
+                )
+        for list_id, tracked_symbols in expected_oco_ids.items():
+            if len(tracked_symbols) > 1:
+                oco_list_errors.append(
+                    f"Protective OCO ID {list_id} is assigned to multiple tracked positions"
+                )
+        errors.extend(oco_list_errors)
+
+        untracked_open_ocos = [
+            {
+                "order_list_id": list_id,
+                "symbol": rows[0].get("symbol"),
+                "status": rows[0].get("listOrderStatus") or rows[0].get("listStatusType"),
+                "tracked_position_match": False,
+                "operator_review_required": True,
+            }
+            for list_id, rows in open_oco_by_id.items()
+            if list_id not in expected_oco_ids
+        ]
 
         known_orders = list(open_orders) + list(history)
         pending_report: List[Dict[str, Any]] = []
@@ -719,19 +934,194 @@ class TradingBot:
                                 or raw_status.get("listStatusType")
                                 or "UNKNOWN"
                             ).upper()
-                            active = returned_id == protection_id and list_status == "EXECUTING"
+                            matching_open_rows = open_oco_by_id.get(protection_id, [])
+                            open_list_present = (
+                                len(matching_open_rows) == 1
+                                if protective_lists_available else None
+                            )
+                            exchange_symbol = (
+                                raw_status.get("symbol")
+                                or (matching_open_rows[0].get("symbol") if matching_open_rows else None)
+                            )
+                            symbol_matches = (
+                                normalize_market_symbol(exchange_symbol)
+                                == normalize_market_symbol(symbol)
+                                if exchange_symbol else None
+                            )
+                            child_orders = raw_status.get("child_order_statuses") or []
+                            child_ids = [
+                                str(item.get("order_id") or "")
+                                for item in child_orders
+                            ]
+                            child_statuses = [
+                                str(item.get("status") or "UNKNOWN").upper()
+                                for item in child_orders
+                            ]
+                            child_symbols_match = all(
+                                not item.get("symbol")
+                                or normalize_market_symbol(item.get("symbol"))
+                                == normalize_market_symbol(symbol)
+                                for item in child_orders
+                            )
+                            child_ids_valid = (
+                                len(child_orders) == 2
+                                and all(child_ids)
+                                and len(set(child_ids)) == 2
+                            )
+                            child_states_known = (
+                                child_ids_valid
+                                and all(
+                                    state in {
+                                        "NEW", "PARTIALLY_FILLED", "FILLED",
+                                        "CANCELED", "CANCELLED", "EXPIRED", "REJECTED",
+                                    }
+                                    for state in child_statuses
+                                )
+                                and not any(item.get("query_error") for item in child_orders)
+                            )
+                            terminal_states = {"CANCELED", "CANCELLED", "EXPIRED", "REJECTED"}
+                            filled_indexes = [
+                                index for index, state in enumerate(child_statuses)
+                                if state == "FILLED"
+                            ]
+                            sibling_live_after_fill = any(
+                                state in {"NEW", "PARTIALLY_FILLED"}
+                                for index, state in enumerate(child_statuses)
+                                if filled_indexes and index not in filled_indexes
+                            )
+                            partial_fill = any(
+                                state == "PARTIALLY_FILLED" for state in child_statuses
+                            )
+                            completed_fill = (
+                                len(filled_indexes) == 1
+                                and all(
+                                    state == "FILLED" or state in terminal_states
+                                    for state in child_statuses
+                                )
+                            )
+                            children_active = (
+                                child_states_known
+                                and child_statuses == ["NEW", "NEW"]
+                            )
+                            stream_state = getattr(self, "binance_user_stream_state", {}) or {}
+                            stream_symbol = normalize_market_symbol(symbol)
+                            stream_list_event = (
+                                (stream_state.get("order_lists") or {}).get(
+                                    f"{stream_symbol}:{protection_id}"
+                                )
+                            )
+                            stream_child_events = [
+                                (stream_state.get("orders") or {}).get(
+                                    f"{stream_symbol}:{child_id}"
+                                )
+                                for child_id in child_ids
+                            ]
+                            stream_event_mismatches = []
+                            if stream_list_event:
+                                stream_list_status = str(
+                                    stream_list_event.get("status") or "UNKNOWN"
+                                ).upper()
+                                if stream_list_event.get("conflict") or (
+                                    stream_list_status not in {"UNKNOWN", list_status}
+                                ):
+                                    stream_event_mismatches.append({
+                                        "kind": "order_list_status",
+                                        "stream": stream_list_status,
+                                        "rest": list_status,
+                                    })
+                            for index, stream_order in enumerate(stream_child_events):
+                                if not stream_order:
+                                    continue
+                                stream_status = str(
+                                    stream_order.get("status") or "UNKNOWN"
+                                ).upper()
+                                rest_status = child_statuses[index]
+                                if stream_order.get("conflict") or (
+                                    stream_status not in {"UNKNOWN", rest_status}
+                                ):
+                                    stream_event_mismatches.append({
+                                        "kind": "child_order_status",
+                                        "order_id": child_ids[index],
+                                        "stream": stream_status,
+                                        "rest": rest_status,
+                                    })
+                            stream_events_consistent = not stream_event_mismatches
+                            active = (
+                                returned_id == protection_id
+                                and list_status == "EXECUTING"
+                                and open_list_present is True
+                                and symbol_matches is not False
+                                and child_symbols_match
+                                and children_active
+                                and stream_events_consistent
+                            )
+                            execution_state = "unknown"
+                            if stream_event_mismatches:
+                                execution_state = "stream_rest_status_mismatch"
+                            elif not child_states_known:
+                                execution_state = "child_state_unknown"
+                            elif sibling_live_after_fill:
+                                execution_state = "sibling_live_after_fill"
+                            elif completed_fill:
+                                execution_state = "completed_fill_pending_position_reconciliation"
+                            elif partial_fill:
+                                execution_state = "partial_fill_operator_review_required"
+                            elif children_active:
+                                execution_state = "both_children_open"
+                            elif all(state in terminal_states for state in child_statuses):
+                                execution_state = "both_children_terminal_without_fill"
                             protection_report.update({
                                 "returned_order_list_id": returned_id or None,
                                 "status": list_status,
                                 "verified": returned_id == protection_id,
                                 "active": active,
+                                "present_in_open_oco_lists": open_list_present,
+                                "exchange_symbol": exchange_symbol,
+                                "symbol_matches": symbol_matches,
+                                "child_orders": child_orders,
+                                "child_order_ids_valid": child_ids_valid,
+                                "child_symbols_match": child_symbols_match,
+                                "stream_order_list_event": stream_list_event,
+                                "stream_child_order_events": [
+                                    item for item in stream_child_events if item
+                                ],
+                                "stream_event_mismatches": stream_event_mismatches,
+                                "execution_state": execution_state,
                                 "orders": raw_status.get("orders") or raw_status.get("orderReports") or [],
                             })
                             if returned_id != protection_id:
                                 errors.append(f"Protective OCO ID mismatch for {symbol}")
+                            elif protective_lists_available and open_list_present is False:
+                                errors.append(
+                                    f"Recorded protective OCO for {symbol} is absent from the exchange open-list snapshot"
+                                )
+                            elif symbol_matches is False or not child_symbols_match:
+                                errors.append(
+                                    f"Protective OCO symbol mismatch for {symbol}: exchange returned {exchange_symbol}"
+                                )
+                            elif stream_event_mismatches:
+                                errors.append(
+                                    f"Binance user-stream and REST order states disagree for {symbol}"
+                                )
+                            elif sibling_live_after_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} has a filled child while its sibling remains live"
+                                )
+                            elif completed_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} completed a fill; tracked position requires operator reconciliation"
+                                )
+                            elif partial_fill:
+                                errors.append(
+                                    f"Protective OCO for {symbol} has a partial child fill; residual exposure requires operator review"
+                                )
+                            elif not child_states_known:
+                                errors.append(
+                                    f"Protective OCO child order states are incomplete or ambiguous for {symbol}"
+                                )
                             elif not active:
                                 errors.append(
-                                    f"Protective OCO for {symbol} is not active (status={list_status})"
+                                    f"Protective OCO for {symbol} is not confirmed active in both list and child-order snapshots (status={list_status})"
                                 )
                         except Exception as exc:
                             protection_report["status"] = "query_failed"
@@ -763,7 +1153,25 @@ class TradingBot:
             "balances_available": not any(e.startswith("Balance query") for e in errors),
             "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
             "protective_order_lists_available": protective_lists_available,
+            "binance_user_stream": {
+                "connected": bool(self.binance_user_stream_state.get("connected")),
+                "last_event_at": self.binance_user_stream_state.get("last_event_at"),
+                "last_event_time": self.binance_user_stream_state.get("last_event_time"),
+                "last_disconnect_at": self.binance_user_stream_state.get("last_disconnect_at"),
+                "disconnect_reason": self.binance_user_stream_state.get("disconnect_reason"),
+                "needs_rest_reconciliation": bool(
+                    self.binance_user_stream_state.get("needs_rest_reconciliation")
+                ),
+                "tracked_order_event_count": len(
+                    self.binance_user_stream_state.get("orders") or {}
+                ),
+                "tracked_order_list_event_count": len(
+                    self.binance_user_stream_state.get("order_lists") or {}
+                ),
+            },
             "open_protective_order_lists": protective_lists,
+            "untracked_open_protective_order_lists": untracked_open_ocos,
+            "protective_oco_list_errors": oco_list_errors,
             "order_history_symbols_checked": symbols,
             "pending_orders": pending_report,
             "positions": position_report,
@@ -1072,6 +1480,12 @@ class TradingBot:
                 logger.error("Error checking position %s: %s", symbol, e)
 
     def _close_position(self, symbol: str, reason: str = "manual") -> None:
+        # Serialize the complete cancel-close-reprotect lifecycle. The lock is
+        # re-entrant because order submission also acquires it.
+        with self._order_submission_lock:
+            self._close_position_serialized(symbol, reason)
+
+    def _close_position_serialized(self, symbol: str, reason: str = "manual") -> None:
         with self.lock:
             pos = self.positions.get(symbol)
         if not pos:
@@ -1125,6 +1539,31 @@ class TradingBot:
                 "Close submission for %s is uncertain after OCO cancellation; "
                 "position retained and trading locked for exchange reconciliation: %s",
                 symbol, e,
+            )
+            return
+
+        # A reported fill quantity is not final until the exchange order is terminal.
+        order_status = str(order.get("status") or "").strip().lower()
+        terminal_statuses = {
+            "closed", "filled", "canceled", "cancelled", "expired", "rejected"
+        }
+        if order_status not in terminal_statuses:
+            self.recovery_required = True
+            with self.lock:
+                pos["protection_status"] = "close_order_nonterminal"
+                pos["close_order_uncertain"] = {
+                    "order_id": order.get("order_id"),
+                    "status": order.get("status"),
+                    "requested_qty": requested_qty,
+                    "client_order_id": self.pending_orders.get(intent_key, {}).get("client_order_id"),
+                }
+                if intent_key in self.pending_orders:
+                    self.pending_orders[intent_key]["status"] = "execution_unknown"
+            self._persist_state()
+            logger.critical(
+                "Close order for %s is not terminal (status=%s); position and PnL "
+                "are unchanged pending exchange reconciliation.",
+                symbol, order_status or "UNKNOWN",
             )
             return
 
@@ -1192,7 +1631,7 @@ class TradingBot:
 
         if not fully_closed:
             status = str(order.get("status") or "").lower()
-            is_terminal_fill = status in ("closed", "filled")
+            is_terminal_fill = status in ("closed", "filled", "canceled", "cancelled", "expired", "rejected")
             if (
                 str(getattr(self.config, "exchange", "")).lower() == "binance"
                 and is_terminal_fill

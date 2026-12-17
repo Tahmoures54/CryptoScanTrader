@@ -113,6 +113,10 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
         "orderListId": "testnet-oco-001",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 11}, {"orderId": 12}],
+        "child_order_statuses": [
+            {"order_id": "11", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "12", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = restored.inspect_recovery()

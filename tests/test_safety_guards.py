@@ -549,8 +549,9 @@ def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path
     with patch("trading.trader.log_trade"):
         bot._close_position("BTC/USDT", reason="manual")
 
-    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.01)
-    assert bot.positions["BTC/USDT"]["protection_status"] == "residual_unprotected_close_nonterminal"
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.02)
+    assert bot.positions["BTC/USDT"]["protection_status"] == "close_order_nonterminal"
+    assert bot.total_pnl == pytest.approx(12.5)
     bot.exchange.place_protective_oco.assert_not_called()
     assert bot.recovery_required is True
 
@@ -615,6 +616,10 @@ def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tm
         "orderListId": 98765,
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
 
     report = bot.inspect_recovery()
@@ -693,10 +698,20 @@ def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
     assert inactive_report["positions"][0]["protective_oco"]["active"] is False
     assert restored.recovery_required is True
 
+    restored.exchange.get_open_protective_ocos.return_value = [{
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+    }]
     restored.exchange.get_protective_oco_status.return_value = {
         "orderListId": 98765,
+        "symbol": "BTCUSDT",
         "listOrderStatus": "EXECUTING",
         "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
     }
     active_report = restored.inspect_recovery()
 
@@ -731,3 +746,396 @@ def test_binance_entry_does_not_mark_inactive_oco_as_protected(tmp_path):
         item["status"] == "protection_submission_unknown"
         for item in bot.pending_orders.values()
     )
+
+
+def test_full_quantity_close_with_nonterminal_status_keeps_position_and_pnl(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-still-open",
+        "status": "open",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+
+    bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.02)
+    assert bot.positions["BTC/USDT"]["protection_status"] == "close_order_nonterminal"
+    assert bot.total_pnl == pytest.approx(12.5)
+    assert bot.recovery_required is True
+    assert any(item["status"] == "execution_unknown" for item in bot.pending_orders.values())
+
+
+def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
+    bot.exchange = Mock()
+    bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.place_order.return_value = {
+        "order_id": "sell-canceled-partial",
+        "status": "canceled",
+        "executed_qty": 0.01,
+        "executed_price": 65000.0,
+    }
+    bot.exchange.place_protective_oco.return_value = {
+        "order_list_id": "98766",
+        "client_order_id": "cs-oco-residual",
+        "status": "EXECUTING",
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "side": "long",
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "stop_loss": 62000.0,
+            "take_profit": 70000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+
+    with patch("trading.trader.log_trade"):
+        bot._close_position("BTC/USDT", reason="manual")
+
+    assert bot.positions["BTC/USDT"]["quantity"] == pytest.approx(0.01)
+    assert bot.positions["BTC/USDT"]["protection_status"] == "active"
+    assert bot.positions["BTC/USDT"]["protection_order_list_id"] == "98766"
+    assert bot.exchange.place_protective_oco.call_args.kwargs["quantity"] == pytest.approx(0.01)
+    assert bot.recovery_required is True
+
+
+def test_recovery_reports_untracked_open_protective_oco_without_canceling_it(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "symbol": "BTCUSDT", "listOrderStatus": "EXECUTING"},
+        {"orderListId": 22222, "symbol": "ETHUSDT", "listOrderStatus": "EXECUTING"},
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
+    }
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["untracked_open_protective_order_lists"] == [{
+        "order_list_id": "22222",
+        "symbol": "ETHUSDT",
+        "status": "EXECUTING",
+        "tracked_position_match": False,
+        "operator_review_required": True,
+    }]
+    assert any("Untracked open protective OCO" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_recovery_requires_recorded_oco_to_exist_in_open_list_snapshot(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = []
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
+    }
+
+    report = bot.inspect_recovery()
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["verified"] is True
+    assert protection["present_in_open_oco_lists"] is False
+    assert protection["active"] is False
+    assert any("absent from the exchange open-list snapshot" in error for error in report["errors"])
+    assert bot.recovery_required is True
+
+
+def test_recovery_rejects_protective_oco_symbol_mismatch(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {"BTC/USDT": {"quantity": 0.02, "protection_order_list_id": "98765"}}
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [
+        {"orderListId": 98765, "symbol": "ETHUSDT", "listOrderStatus": "EXECUTING"}
+    ]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "ETHUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": [
+            {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+            {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+        ],
+    }
+
+    report = bot.inspect_recovery()
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["present_in_open_oco_lists"] is True
+    assert protection["symbol_matches"] is False
+    assert protection["active"] is False
+    assert any("symbol mismatch" in error for error in report["errors"])
+    assert bot.recovery_required is True
+
+
+
+def _oco_recovery_report_for_child_states(tmp_path, child_states):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_price": 64000.0,
+            "protection_order_list_id": "98765",
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT", exchange="binance")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.0, "USDT": 100.0},
+        "used": {"BTC": 0.02, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 100.0},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = []
+    bot.exchange.get_open_protective_ocos.return_value = [{
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+    }]
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": 98765,
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "orders": [{"orderId": 1}, {"orderId": 2}],
+        "child_order_statuses": child_states,
+    }
+    return bot, bot.inspect_recovery()
+
+
+def test_recovery_flags_filled_oco_child_with_live_sibling(tmp_path):
+    bot, report = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "FILLED", "executed_qty": 0.02},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+    ])
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["active"] is False
+    assert protection["execution_state"] == "sibling_live_after_fill"
+    assert any("sibling remains live" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_recovery_reports_filled_oco_and_terminal_sibling_for_operator_review(tmp_path):
+    bot, report = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "FILLED", "executed_qty": 0.02},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+    ])
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["active"] is False
+    assert protection["execution_state"] == "completed_fill_pending_position_reconciliation"
+    assert any("completed a fill" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_recovery_marks_partial_oco_child_fill_as_ambiguous_exposure(tmp_path):
+    bot, report = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "PARTIALLY_FILLED", "executed_qty": 0.005},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+    ])
+
+    protection = report["positions"][0]["protective_oco"]
+    assert report["complete"] is False
+    assert protection["active"] is False
+    assert protection["execution_state"] == "partial_fill_operator_review_required"
+    assert any("partial child fill" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+
+
+def test_tracked_oco_stream_event_blocks_trading_until_rest_reconciliation(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(
+        max_open_positions=3, exchange="binance", testnet=True
+    )
+    bot.binance_user_stream_state = {
+        "connected": False,
+        "last_event_at": None,
+        "last_event_time": None,
+        "last_disconnect_at": None,
+        "disconnect_reason": None,
+        "needs_rest_reconciliation": False,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "last_error": None,
+    }
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.01,
+            "protection_order_list_id": "987",
+            "protection_status": "active",
+        }
+    }
+    event = {
+        "e": "listStatus",
+        "E": 1700000000100,
+        "T": 1700000000100,
+        "s": "BTCUSDT",
+        "g": 987,
+        "c": "OCO",
+        "l": "EXEC_STARTED",
+        "L": "EXECUTING",
+        "O": [{"s": "BTCUSDT", "i": 101}, {"s": "BTCUSDT", "i": 102}],
+    }
+
+    result = bot.handle_binance_user_stream_event(event)
+
+    assert result["accepted"] is True
+    assert result["recovery_required"] is True
+    assert bot.recovery_required is True
+    assert bot.positions["BTC/USDT"]["quantity"] == 0.01
+    assert bot.positions["BTC/USDT"]["protection_status"] == (
+        "stream_event_pending_rest_reconciliation"
+    )
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
+def test_user_stream_disconnect_with_exposure_sets_recovery_lock(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "needs_rest_reconciliation": False,
+    }
+    bot.positions = {"BTC/USDT": {"quantity": 0.01}}
+
+    bot.mark_binance_user_stream_disconnected("network_lost")
+
+    assert bot.binance_user_stream_state["connected"] is False
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert bot.recovery_required is True
+
+
+def test_user_stream_event_handler_rejects_non_testnet_exchange(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(exchange="binance", testnet=False)
+    bot.binance_user_stream_state = {}
+
+    with pytest.raises(RuntimeError, match="Spot Testnet"):
+        bot.handle_binance_user_stream_event({"e": "listStatus"})
+
+
+def test_stream_disconnect_recovery_requirement_survives_restart(tmp_path):
+    first = _stateful_bot(tmp_path)
+    first.binance_user_stream_state = {
+        "connected": True,
+        "last_event_at": "2026-12-17T00:00:00+00:00",
+        "last_event_time": 1700000000100,
+        "last_disconnect_at": None,
+        "disconnect_reason": None,
+        "needs_rest_reconciliation": False,
+        "orders": {},
+        "order_lists": {},
+        "seen_event_ids": [],
+        "last_error": None,
+    }
+    first._persist_state()
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+
+    assert restored.binance_user_stream_state["connected"] is False
+    assert restored.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert restored.recovery_required is True
+
+
+def test_recovery_flags_stream_rest_order_state_disagreement(tmp_path):
+    bot, _ = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW"},
+    ])
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "orders": {
+            "BTCUSDT:1": {
+                "status": "FILLED",
+                "cumulative_filled_qty": "0.02",
+                "conflict": False,
+            }
+        },
+        "order_lists": {
+            "BTCUSDT:98765": {
+                "status": "ALL_DONE",
+                "conflict": False,
+            }
+        },
+        "seen_event_ids": [],
+        "needs_rest_reconciliation": True,
+    }
+
+    report = bot.inspect_recovery()
+    protection = report["positions"][0]["protective_oco"]
+
+    assert report["complete"] is False
+    assert protection["active"] is False
+    assert protection["execution_state"] == "stream_rest_status_mismatch"
+    assert len(protection["stream_event_mismatches"]) == 2
+    assert any("stream and REST order states disagree" in error for error in report["errors"])
+    bot.exchange.cancel_protective_oco.assert_not_called()

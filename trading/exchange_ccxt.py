@@ -609,6 +609,65 @@ class CCXTClient(ExchangeBase):
         )
         if not isinstance(raw, dict):
             raise RuntimeError("Binance orderList returned an unexpected response.")
+
+        # The list endpoint identifies child orders but does not reliably include
+        # their latest execution states. Query each child by its exact exchange ID.
+        children = raw.get("orders") or []
+        child_statuses: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for child in children:
+            if not isinstance(child, dict):
+                child_statuses.append({"status": "UNKNOWN", "query_error": "invalid child row"})
+                continue
+            child_id = child.get("orderId") or child.get("order_id")
+            if child_id is None:
+                child_statuses.append({
+                    "client_order_id": child.get("clientOrderId") or child.get("client_order_id"),
+                    "status": "UNKNOWN",
+                    "query_error": "missing exchange child order ID",
+                })
+                continue
+            normalized_id = str(child_id)
+            if normalized_id in seen_ids:
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "status": "UNKNOWN",
+                    "query_error": "duplicate child order ID",
+                })
+                continue
+            seen_ids.add(normalized_id)
+            try:
+                status = self.get_order_status(formatted, normalized_id)
+                normalized_status = str(status.get("status") or "UNKNOWN").upper()
+                executed_qty = status.get("executed_qty")
+                try:
+                    has_partial_fill = float(executed_qty or 0) > 0
+                except (TypeError, ValueError):
+                    has_partial_fill = False
+                status_map = {
+                    "CLOSED": "FILLED",
+                    "OPEN": "PARTIALLY_FILLED" if has_partial_fill else "NEW",
+                    "CANCELED": "CANCELED",
+                    "CANCELLED": "CANCELED",
+                    "EXPIRED": "EXPIRED",
+                    "REJECTED": "REJECTED",
+                }
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "client_order_id": child.get("clientOrderId") or status.get("client_order_id"),
+                    "symbol": status.get("symbol") or raw.get("symbol"),
+                    "status": status_map.get(normalized_status, normalized_status),
+                    "executed_qty": executed_qty,
+                    "quantity": status.get("quantity"),
+                })
+            except Exception as exc:
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "status": "UNKNOWN",
+                    "query_error": str(exc)[:200],
+                })
+
+        raw["child_order_statuses"] = child_statuses
         return raw
 
     def get_open_protective_ocos(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
