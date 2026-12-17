@@ -216,7 +216,8 @@ def ingest_user_stream_event(
         status = str(event.get("L") or "UNKNOWN").upper()
         previous_status = str(previous.get("status") or "").upper()
         if (
-            _LIST_STATUS_RANK.get(previous_status, -1)
+            previous_status not in TERMINAL_LIST_STATES
+            and _LIST_STATUS_RANK.get(previous_status, -1)
             > _LIST_STATUS_RANK.get(status, -1)
         ):
             return state, {
