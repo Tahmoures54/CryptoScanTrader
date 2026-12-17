@@ -395,3 +395,78 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     assert bot.recovery_required is True
     bot.exchange.place_order.assert_not_called()
     assert bot.positions["BTC/USDT"]["protection_status"] == "cancel_unknown"
+
+
+def test_daily_equity_includes_tracked_spot_holdings(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 900.0
+    bot.exchange.get_ticker.return_value = {"last": 100.0}
+    bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        max_drawdown_percent=5.0,
+        trading_fee_pct=0.1,
+    )
+    bot.daily_risk_date = __import__("datetime").datetime.now().date().isoformat()
+    bot.daily_start_equity = 1000.0
+
+    assert bot._check_daily_drawdown() is False
+    assert bot.emergency_stop is False
+
+
+def test_daily_loss_limit_persists_emergency_stop(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.exchange = Mock()
+    bot.exchange.get_balance.return_value = 700.0
+    bot.exchange.get_ticker.return_value = {"last": 100.0}
+    bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
+    bot.config = SimpleNamespace(
+        quote_currency="USDT",
+        max_drawdown_percent=10.0,
+        trading_fee_pct=0.1,
+    )
+    bot.daily_risk_date = __import__("datetime").datetime.now().date().isoformat()
+    bot.daily_start_equity = 1000.0
+
+    assert bot._check_daily_drawdown() is True
+    assert bot.emergency_stop is True
+    assert bot.emergency_stop_reason == "daily_loss_limit"
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+    assert restored.emergency_stop is True
+    assert restored.emergency_stop_reason == "daily_loss_limit"
+
+
+def test_emergency_stop_blocks_entries_but_allows_exit_orders(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(max_open_positions=3)
+    bot.exchange = Mock()
+    bot.exchange.place_order.return_value = {
+        "order_id": "exit-1",
+        "status": "closed",
+        "executed_qty": 0.1,
+        "executed_price": 100.0,
+    }
+    bot.emergency_stop_trading("operator")
+
+    with pytest.raises(RuntimeError, match="Emergency stop"):
+        bot._submit_order_with_intent("ETH/USDT", "buy", 0.1, "entry")
+    assert bot.exchange.place_order.call_count == 0
+
+    result, _ = bot._submit_order_with_intent("BTC/USDT", "sell", 0.1, "close")
+    assert result["order_id"] == "exit-1"
+    assert bot.exchange.place_order.call_count == 1
+
+
+def test_order_boundary_enforces_maximum_positions(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.config = SimpleNamespace(max_open_positions=1)
+    bot.exchange = Mock()
+
+    bot.positions = {"BTC/USDT": {"quantity": 0.1, "side": "long"}}
+    with pytest.raises(RuntimeError, match="Maximum open-position limit"):
+        bot._submit_order_with_intent("ETH/USDT", "buy", 0.1, "entry")
+
+    bot.exchange.place_order.assert_not_called()
