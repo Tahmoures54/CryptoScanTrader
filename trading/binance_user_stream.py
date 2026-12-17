@@ -154,6 +154,9 @@ def ingest_user_stream_event(
                 "order_key": key, "reason": "out_of_order_event",
             }
 
+        if conflict:
+            merged_status = "CONFLICT"
+
         list_id = event.get("g")
         try:
             list_id = str(int(list_id)) if list_id is not None and int(list_id) >= 0 else None
@@ -228,6 +231,7 @@ def ingest_user_stream_event(
         conflict = bool(previous.get("conflict"))
         if previous.get("status") in TERMINAL_LIST_STATES and status != previous.get("status"):
             conflict = True
+        if conflict:
             status = "CONFLICT"
         state["order_lists"][key] = {
             "symbol": symbol,
