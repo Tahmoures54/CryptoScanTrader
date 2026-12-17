@@ -129,6 +129,10 @@ class TradingBot:
         # State
         self.positions:     Dict[str, Dict] = {}
         self.pending_orders: Dict[str, Dict] = {}
+        self.emergency_stop = False
+        self.emergency_stop_reason = ""
+        self.daily_risk_date: Optional[str] = None
+        self.daily_start_equity: Optional[float] = None
         self.recovery_required = False
         self.recovery_report: Optional[Dict[str, Any]] = None
         self.state_file = self._resolve_state_file()
