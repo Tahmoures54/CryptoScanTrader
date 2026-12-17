@@ -11,3 +11,4 @@ pytz>=2022.1
 # sqlite3 and tkinter are included with standard Python distributions.
 # Optional charting / ML packages should be installed only when those features
 # are enabled in the user's environment.
+websocket-client>=1.8.0,<2.0.0
