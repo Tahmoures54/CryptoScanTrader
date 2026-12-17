@@ -36,6 +36,8 @@ jobs:
           tests/test_integration.py
           tests/test_confidence.py
           tests/test_safety_guards.py
+          tests/test_exchange_safety.py
+          tests/test_binance_*.py
 
   full-suite:
     # The complete test suite is now a required, blocking check.
