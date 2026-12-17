@@ -11,6 +11,7 @@ import configparser
 import json
 import logging
 import os
+from pathlib import Path
 import threading
 import time
 import webbrowser
@@ -1000,7 +1001,21 @@ class CryptoScannerApp:
             self.tree.column(c, width=self._COL_WIDTHS.get(c, 0) if c in cols else 0)
         self.apply_filter()
 
-    def open_user_guide(self): webbrowser.open(f"file://{resource_path('UserGuide.html')}")
+    def open_user_guide(self):
+        """Open the maintained HTML guide from the docs directory."""
+        candidates = [
+            Path(resource_path(os.path.join("docs", "user-guide.html"))),
+            Path(__file__).resolve().parents[1] / "docs" / "user-guide.html",
+        ]
+        guide_path = next((path.resolve() for path in candidates if path.is_file()), None)
+        if guide_path is None:
+            messagebox.showerror(
+                "User Guide Not Found",
+                "The HTML user guide could not be found. Reinstall or restore the docs/user-guide.html file.",
+                parent=self.root,
+            )
+            return
+        webbrowser.open_new_tab(guide_path.as_uri())
     def open_note_window(self): NoteWindow(self.root, self)
     def open_settings(self): SettingsWindow(self.root, self)
     def open_learning_dashboard(self): LearningDashboard(self.root, self.learner, self.opportunity_learning)
