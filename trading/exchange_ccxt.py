@@ -509,7 +509,7 @@ class CCXTClient(ExchangeBase):
             price,
             params,
         )
-        return self._parse_order(raw)
+        return self._enrich_order_fee_from_trades(self._parse_order(raw))
 
     def _require_binance_spot_testnet(self) -> None:
         """Fail closed for every native OCO endpoint outside Binance Spot Testnet."""
@@ -710,7 +710,8 @@ class CCXTClient(ExchangeBase):
             except Exception:
                 orders = self._call(self.exchange.fetch_open_orders)
 
-        return [self._parse_order(o) for o in (orders or [])]
+        parsed_orders = [self._parse_order(o) for o in (orders or [])]
+        return self._enrich_orders_fees_from_trades(parsed_orders)
 
     def get_order_status(self, symbol: str, order_id: str) -> Dict[str, Any]:
         formatted = self.resolve_symbol(symbol)
@@ -791,6 +792,93 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Parsing
     # ------------------------------------------------------------------
+    def _enrich_order_fee_from_trades(self, order: Dict[str, Any]) -> Dict[str, Any]:
+        """Recover commissions from exchange trade fills when order payload omits them."""
+        if order.get("fee") is not None or order.get("fees") is not None:
+            return order
+        fetch_trades = getattr(self.exchange, "fetch_my_trades", None)
+        symbol = order.get("symbol")
+        order_id = str(order.get("order_id") or "")
+        if not callable(fetch_trades) or not symbol or not order_id:
+            return order
+        try:
+            trades = self._call(fetch_trades, symbol, None, 1000)
+        except Exception:
+            return order
+        totals: Dict[str, float] = {}
+        for trade in trades or []:
+            if str(trade.get("order") or "") != order_id:
+                continue
+            raw_fees = trade.get("fees")
+            if raw_fees is None:
+                raw_fee = trade.get("fee")
+                raw_fees = [raw_fee] if isinstance(raw_fee, dict) else []
+            for fee in raw_fees or []:
+                if not isinstance(fee, dict) or fee.get("cost") is None:
+                    continue
+                currency = str(fee.get("currency") or "").upper()
+                try:
+                    cost = float(fee["cost"])
+                except (TypeError, ValueError):
+                    continue
+                if currency and cost >= 0:
+                    totals[currency] = totals.get(currency, 0.0) + cost
+        if totals:
+            normalized = [
+                {"cost": cost, "currency": currency}
+                for currency, cost in totals.items()
+            ]
+            order["fee"] = normalized[0] if len(normalized) == 1 else normalized
+        return order
+
+    def _enrich_orders_fees_from_trades(self, orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Enrich a batch of orders with actual fees using one trade-history read per symbol."""
+        missing_by_symbol: Dict[str, List[Dict[str, Any]]] = {}
+        for order in orders:
+            if order.get("fee") is None and order.get("fees") is None:
+                symbol = order.get("symbol")
+                if symbol and order.get("order_id"):
+                    missing_by_symbol.setdefault(symbol, []).append(order)
+        fetch_trades = getattr(self.exchange, "fetch_my_trades", None)
+        if not callable(fetch_trades):
+            return orders
+        for symbol, pending in missing_by_symbol.items():
+            try:
+                trades = self._call(fetch_trades, symbol, None, 1000)
+            except Exception:
+                continue
+            order_ids = {str(item.get("order_id")) for item in pending}
+            totals: Dict[str, Dict[str, float]] = {}
+            for trade in trades or []:
+                order_id = str(trade.get("order") or "")
+                if order_id not in order_ids:
+                    continue
+                raw_fees = trade.get("fees")
+                if raw_fees is None:
+                    raw_fee = trade.get("fee")
+                    raw_fees = [raw_fee] if isinstance(raw_fee, dict) else []
+                for fee in raw_fees or []:
+                    if not isinstance(fee, dict) or fee.get("cost") is None:
+                        continue
+                    currency = str(fee.get("currency") or "").upper()
+                    try:
+                        cost = float(fee["cost"])
+                    except (TypeError, ValueError):
+                        continue
+                    if currency and cost >= 0:
+                        totals.setdefault(order_id, {})[currency] = (
+                            totals.setdefault(order_id, {}).get(currency, 0.0) + cost
+                        )
+            for order in pending:
+                fees = totals.get(str(order.get("order_id")), {})
+                if fees:
+                    normalized = [
+                        {"cost": cost, "currency": currency}
+                        for currency, cost in fees.items()
+                    ]
+                    order["fee"] = normalized[0] if len(normalized) == 1 else normalized
+        return orders
+
     def _parse_order(self, raw_order: Dict[str, Any]) -> Dict[str, Any]:
         if not raw_order:
             return {}
@@ -798,6 +886,31 @@ class CCXTClient(ExchangeBase):
         filled = raw_order.get("filled", 0) or raw_order.get("executedQty", 0) or 0
         average = raw_order.get("average") or raw_order.get("avgPrice")
         executed_price = average or raw_order.get("price") or raw_order.get("last") or None
+
+        # CCXT may expose commissions as fee/fees, while Binance's raw
+        # create/fetch order payload can expose them in info.fills.
+        fee = raw_order.get("fee")
+        fees = raw_order.get("fees")
+        if fee is None and fees:
+            fee = fees
+        if fee is None:
+            info = raw_order.get("info") or {}
+            fills = info.get("fills") or []
+            aggregated: Dict[str, float] = {}
+            for fill in fills:
+                currency = str(fill.get("commissionAsset") or "").upper()
+                try:
+                    cost = float(fill.get("commission") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if currency and cost >= 0:
+                    aggregated[currency] = aggregated.get(currency, 0.0) + cost
+            if aggregated:
+                parsed_fees = [
+                    {"cost": cost, "currency": currency}
+                    for currency, cost in aggregated.items()
+                ]
+                fee = parsed_fees[0] if len(parsed_fees) == 1 else parsed_fees
 
         return {
             "order_id": raw_order.get("id")
@@ -819,7 +932,7 @@ class CCXTClient(ExchangeBase):
             "time": raw_order.get("timestamp"),
             "update_time": raw_order.get("lastTradeTimestamp") or raw_order.get("updateTime"),
             "cost": raw_order.get("cost"),
-            "fee": raw_order.get("fee"),
+            "fee": fee,
             "raw": raw_order,
         }
 
