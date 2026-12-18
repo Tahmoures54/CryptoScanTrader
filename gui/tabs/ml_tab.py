@@ -2,7 +2,6 @@
 import tkinter as tk
 from tkinter import ttk
 import logging
-import threading
 
 log = logging.getLogger(__name__)
 
@@ -26,20 +25,26 @@ class MLTab(ttk.Frame):
             font=("Segoe UI", 14, "bold"),
         ).pack(side="left")
 
-        ttk.Button(
+        self.train_button = ttk.Button(
             hdr,
-            text="🔄 Train Model",
+            text="🔒 Training unavailable",
             command=self._train,
-        ).pack(side="right", padx=4)
+            state="disabled",
+        )
+        self.train_button.pack(side="right", padx=4)
 
-        ttk.Button(
+        self.predict_button = ttk.Button(
             hdr,
-            text="📊 Predict",
+            text="🔒 Prediction unavailable",
             command=self._predict,
-        ).pack(side="right", padx=4)
+            state="disabled",
+        )
+        self.predict_button.pack(side="right", padx=4)
 
-        # ─── Status ───
-        self.status_var = tk.StringVar(value="آماده — مدلی بارگذاری نشده")
+        # No real learner is connected to this panel yet. Do not simulate success.
+        self.status_var = tk.StringVar(
+            value="غیرفعال — موتور آموزش و پیش‌بینی واقعی هنوز به این پنل متصل نیست؛ خروجی نمونه تولید نمی‌شود."
+        )
         ttk.Label(self, textvariable=self.status_var, foreground="gray").pack(
             anchor="w", padx=12
         )
@@ -139,41 +144,13 @@ class MLTab(ttk.Frame):
         self.log_text.configure(state="disabled")
 
     def _train(self):
-        self.status_var.set("⏳ در حال آموزش مدل...")
-        self.progress.start(10)
-        threading.Thread(target=self._do_train, daemon=True).start()
-
-    def _do_train(self):
-        import time
-        time.sleep(2)  # جای واقعی: train مدل
-        self.after(0, self._train_done)
-
-    def _train_done(self):
-        self.progress.stop()
-        algo = self._algo_var.get()
-        self.status_var.set(f"✅ مدل {algo} با موفقیت آموزش دید")
-        self._log(f"[آموزش] مدل {algo} — {self._tf_var.get()} — {self._period_var.get()} کامل شد.\n")
+        self.status_var.set(
+            "غیرفعال — تا اتصال مدل واقعی و داده آموزشی معتبر، آموزش اجرا نمی‌شود."
+        )
+        self._log("[آموزش] اجرا نشد؛ موتور یادگیری واقعی متصل نیست.\\n")
 
     def _predict(self):
-        self.status_var.set("🔮 در حال پیش‌بینی...")
-        self.progress.start(10)
-        threading.Thread(target=self._do_predict, daemon=True).start()
-
-    def _do_predict(self):
-        import time
-        time.sleep(1)
-        self.after(0, self._predict_done)
-
-    def _predict_done(self):
-        self.progress.stop()
-        self.status_var.set("✅ پیش‌بینی انجام شد")
-        # نمونه داده
-        for item in self.result_tree.get_children():
-            self.result_tree.delete(item)
-        sample = [
-            ("BTC", "LONG 🟢", "78%", "$72,000", "$65,000"),
-            ("ETH", "LONG 🟢", "65%", "$3,800", "$3,200"),
-            ("SOL", "SHORT 🔴", "55%", "$120", "$145"),
-        ]
-        for row in sample:
-            self.result_tree.insert("", "end", values=row)
+        self.status_var.set(
+            "غیرفعال — هیچ پیش‌بینی یا سیگنال نمونه‌ای به‌عنوان خروجی واقعی نمایش داده نمی‌شود."
+        )
+        self._log("[پیش‌بینی] اجرا نشد؛ موتور پیش‌بینی واقعی متصل نیست.\\n")
