@@ -169,7 +169,7 @@ AMOUNT_TOLERANCE: float = 0.0
 
 TRIAL_DAYS:              int = 7
 BOT_TRIAL_DAYS:          int = 7
-DAILY_FREE_REFRESH_LIMIT: int = 5
+DAILY_FREE_REFRESH_LIMIT: int = 0  # Deprecated legacy field; free market scans are unlimited.
 
 # ══════════════════════════════════════════════════════════════
 # Cache
