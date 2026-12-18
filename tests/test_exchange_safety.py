@@ -9,6 +9,8 @@ from trading.exchange_ccxt import CCXTClient
 def _client(exchange):
     client = object.__new__(CCXTClient)
     client.exchange_id = "example"
+    if not hasattr(exchange, "urls"):
+        exchange.urls = {"api": {"public": "https://testnet.binance.vision/api/v3"}}
     client.exchange = exchange
     client.futures = False
     client._sandbox_enabled = False
@@ -257,3 +259,21 @@ def test_market_order_creation_is_not_retried_after_ambiguous_timeout():
         )
 
     exchange.create_order.assert_called_once()
+
+
+
+def test_binance_oco_rejects_production_host_even_if_sandbox_flag_is_set():
+    exchange = SimpleNamespace(
+        urls={"api": {"public": "https://api.binance.com/api/v3"}},
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="resolved REST host"):
+        client.get_open_protective_ocos("BTC/USDT")
+
+    exchange.request.assert_not_called()

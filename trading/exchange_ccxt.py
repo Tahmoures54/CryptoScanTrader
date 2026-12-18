@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
 
 from .exchange_base import ExchangeBase
 
@@ -512,12 +513,30 @@ class CCXTClient(ExchangeBase):
         return self._enrich_order_fee_from_trades(self._parse_order(raw))
 
     def _require_binance_spot_testnet(self) -> None:
-        """Fail closed for every native OCO endpoint outside Binance Spot Testnet."""
+        """Require Binance Spot sandbox mode and the actual Testnet REST host."""
         if self.exchange_id != "binance" or self.futures:
             raise NotImplementedError("Protective OCO is implemented for Binance Spot only.")
         if not getattr(self, "_sandbox_enabled", False):
             raise RuntimeError(
                 "Binance OCO endpoints are restricted to an explicitly enabled Testnet."
+            )
+        urls = getattr(getattr(self, "exchange", None), "urls", None)
+        api_urls = urls.get("api") if isinstance(urls, dict) else None
+
+        def hosts(value: Any):
+            if isinstance(value, str):
+                yield (urlparse(value).hostname or "").lower()
+            elif isinstance(value, dict):
+                for nested in value.values():
+                    yield from hosts(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    yield from hosts(nested)
+
+        if "testnet.binance.vision" not in set(hosts(api_urls)):
+            raise RuntimeError(
+                "Binance OCO endpoints require the resolved REST host "
+                "testnet.binance.vision; refusing an unverified endpoint."
             )
 
     def place_protective_oco(
