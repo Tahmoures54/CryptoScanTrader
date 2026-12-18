@@ -30,21 +30,20 @@ def test_corrupt_status_denies_refresh_consumption(tmp_path, monkeypatch):
     assert path.read_bytes() == b"not-a-valid-encrypted-status"
 
 
-def test_refresh_is_denied_when_credit_write_fails(monkeypatch):
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+def test_free_scan_does_not_depend_on_legacy_credit_persistence(monkeypatch):
     state = {
         "device_id": "device-a", "plan": "free", "trial_active": False,
         "trial_start": None, "bot_trial_active": False, "bot_trial_start": None,
-        "refresh_count": 1, "last_refresh_date": today, "used_tx_hashes": [],
-        "last_system_time": time.time(),
+        "refresh_count": 0, "used_tx_hashes": [],
     }
-    monkeypatch.setattr(user_status, "_read_raw", lambda _did: dict(state))
+    writes = []
+    monkeypatch.setattr(user_status, "load_user_status", lambda _did: dict(state))
+    monkeypatch.setattr(user_status, "_write_raw", lambda *args: writes.append(args))
 
-    def fail_write(*_args):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(user_status, "_write_raw", fail_write)
-    assert user_status.consume_refresh("device-a") is False
+    # Daily scan credits are retired; the legacy counter must not block scans
+    # or trigger persistence writes, even when storage is unavailable.
+    assert user_status.consume_refresh("device-a") is True
+    assert writes == []
 
 
 def test_status_read_does_not_rewrite_unchanged_timestamp(monkeypatch):

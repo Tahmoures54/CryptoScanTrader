@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from core.config import (WALLET_ADDRESS, DAILY_FREE_REFRESH_LIMIT, PLAN_PRICE_MAP, AMOUNT_TOLERANCE)
+from core.config import (WALLET_ADDRESS, PLAN_PRICE_MAP, AMOUNT_TOLERANCE)
 from core.user_status import (
     get_status_summary,
     verify_usdt_transaction,
@@ -72,8 +72,7 @@ _PLAN_MAP: Dict[str, Tuple[int, float]] = {
 
 # ── مقایسه Free vs Premium (unchanged) ───────────────────────
 _COMPARE_ROWS: List[Tuple[str, str, str]] = [
-    ("Daily Scans",          f"{DAILY_FREE_REFRESH_LIMIT} / day", "Unlimited"),
-    ("Coins per Scan",       "250",                               "500+"),
+    ("Market Scanning",      "Unlimited",                         "Unlimited"),
     ("All 6 Strategies",     "✅",                                "✅"),
     ("20+ Indicators",       "✅",                                "✅"),
     ("Risk Assessment",      "✅",                                "✅"),
@@ -268,7 +267,7 @@ class PremiumWindow(BaseDialog):
             color, bg = T.SUCCESS_DARK, T.SUCCESS_BG
         else:
             used = summary.get("refresh_count", 0)
-            text = f"Free access · {used}/{DAILY_FREE_REFRESH_LIMIT} daily scans remaining"
+            text = "Free access · Unlimited market scans"
             color, bg = T.TEXT_SECONDARY, T.BG_PANEL
 
         bar = tk.Frame(parent, bg=bg, pady=_px(T.PAD_SM))
