@@ -495,7 +495,7 @@ class TradingBotPanel:
         try:
             if not self.bot.running:
                 self.bot.start()
-            self._set_running_ui(True)
+            self._update_status()
             self.log(f"✅ Bot started (Spot). Mode: {self.config.exchange.upper()}", "success")
         except Exception as exc:
             messagebox.showerror("Start Error", str(exc), parent=self.dlg)
@@ -506,7 +506,7 @@ class TradingBotPanel:
         try:
             if self.bot.running:
                 self.bot.stop()
-            self._set_running_ui(False)
+            self._update_status()
             self.log("⏹ Bot stopped.", "warning")
         except Exception as exc:
             messagebox.showerror("Stop Error", str(exc), parent=self.dlg)
@@ -577,9 +577,8 @@ class TradingBotPanel:
         self._update_history()
         self._flush_log_queue()
 
-        if self.bot:
-            self._set_running_ui(self.bot.running)
-
+        # _update_status() is the single source of truth for the status bar
+        # and start/stop/recovery controls. Do not overwrite safety states here.
         self._update_job = self.dlg.after(self.STATUS_UPDATE_MS, self._schedule_update)
 
     def inspect_recovery(self) -> None:
@@ -685,9 +684,11 @@ class TradingBotPanel:
                 ).pack(side="left")
 
             try:
-                self.dlg.after(0, finish)
+                # Never call Tkinter from this worker thread. The main app's
+                # dispatcher is scheduled by the Tk main thread.
+                self.app._post_to_ui(finish)
             except Exception:
-                logger.exception("Could not display recovery inspection result")
+                logger.exception("Could not queue recovery inspection result")
 
         threading.Thread(target=worker, daemon=True, name="RecoveryInspection").start()
 
@@ -696,28 +697,62 @@ class TradingBotPanel:
             return
         try:
             status = self.bot.get_status()
-            self._recovery_btn.config(
-                state=(
-                    "normal"
-                    if status.get("recovery_required")
-                    else "disabled"
-                )
-            )
+            running = bool(status.get("running", False))
             emergency_active = bool(status.get("emergency_stop", False))
             recovery_active = bool(status.get("recovery_required", False))
+            self._recovery_btn.config(state=("normal" if recovery_active else "disabled"))
             self._emergency_btn.config(state=("disabled" if emergency_active else "normal"))
             self._resume_btn.config(
                 state=("normal" if emergency_active and not recovery_active else "disabled")
             )
-            if emergency_active:
-                self._status_bar.config(
-                    text="🛑 Emergency Stop: new entries disabled; exits monitored",
-                    bg=T.DANGER,
+            self._stop_btn.config(state=("normal" if running else "disabled"))
+
+            # Keep all safety states visible; a periodic running-state refresh
+            # must never overwrite an emergency or recovery warning.
+            exchange = str(getattr(self.config, "exchange", "simulator") or "simulator").lower()
+            stream = status.get("binance_user_stream") or {}
+            if recovery_active:
+                status_text, status_color = (
+                    "🛡 RECOVERY REQUIRED · New entries blocked pending manual review",
+                    T.DANGER,
                 )
-            elif status.get("running"):
-                self._status_bar.config(text="🟢  Bot: Running", bg=T.SUCCESS_DARK)
+            elif emergency_active:
+                status_text, status_color = (
+                    "🛑 EMERGENCY STOP · New entries disabled; exits monitored",
+                    T.DANGER,
+                )
+            elif exchange == "simulator":
+                status_text, status_color = (
+                    "🧪 SIMULATOR · " + ("Running" if running else "Stopped"),
+                    T.SUCCESS_DARK if running else T.PRIMARY,
+                )
+            elif exchange == "binance" and bool(getattr(self.config, "testnet", False)):
+                if stream.get("needs_rest_reconciliation"):
+                    status_text, status_color = (
+                        "⚠ BINANCE TESTNET · REST reconciliation required; entries blocked",
+                        T.WARNING,
+                    )
+                elif stream.get("connected"):
+                    status_text, status_color = (
+                        "🟢 BINANCE TESTNET · User stream connected",
+                        T.SUCCESS_DARK,
+                    )
+                else:
+                    status_text, status_color = (
+                        "⚠ BINANCE TESTNET · User stream disconnected; entries blocked",
+                        T.WARNING,
+                    )
             else:
-                self._status_bar.config(text="🔴  Bot: Stopped", bg=T.PRIMARY)
+                status_text, status_color = (
+                    "🔒 LIVE EXECUTION DISABLED · Simulator only",
+                    T.WARNING,
+                )
+            self._status_bar.config(text=status_text, bg=status_color)
+            block_reason = live_trading_block_reason(exchange)
+            self._start_btn.config(
+                state=("disabled" if running or emergency_active or recovery_active or block_reason else "normal"),
+                text=("🔒 Simulator Only" if block_reason else "▶ Start"),
+            )
             bal = status.get("current_balance", 0)
             self._metric_labels["Balance"].config(text=f"{bal:.2f} USDT")
 
@@ -731,7 +766,16 @@ class TradingBotPanel:
                 fg=T.SUCCESS_DARK if total_pnl >= 0 else T.DANGER_DARK,
             )
         except Exception:
-            pass
+            logger.exception("Could not refresh authoritative bot status")
+            try:
+                self._status_bar.config(
+                    text="⚠ BOT STATUS UNAVAILABLE · Verify exchange and recovery state",
+                    bg=T.DANGER,
+                )
+                self._start_btn.config(state="disabled")
+                self._recovery_btn.config(state="normal")
+            except Exception:
+                pass
 
     def _update_open_trades(self) -> None:
         if not self.bot:
