@@ -1,0 +1,119 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from scripts.binance_spot_testnet_order_smoke import (
+    MAX_QUOTE_BUDGET,
+    is_binance_spot_testnet,
+    run_order_smoke,
+)
+
+
+def _client():
+    client = SimpleNamespace()
+    client.exchange_id = "binance"
+    client.futures = False
+    client._sandbox_enabled = True
+    client.quote_currency = "USDT"
+    client.exchange = SimpleNamespace(
+        urls={"api": {"public": "https://testnet.binance.vision/api/v3"}},
+        market=Mock(return_value={
+            "spot": True,
+            "active": True,
+            "base": "BTC",
+            "limits": {"amount": {"min": 0.00001}, "cost": {"min": 1.0}},
+        }),
+        price_to_precision=Mock(side_effect=lambda _symbol, value: f"{value:.2f}"),
+        amount_to_precision=Mock(side_effect=lambda _symbol, value: f"{value:.6f}"),
+    )
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client.get_ticker = Mock(side_effect=[
+        {"ask": 65000.0},
+        {"last": 65000.0},
+    ])
+    client.get_balance = Mock(return_value=100.0)
+    client.place_order = Mock(return_value={
+        "order_id": "entry-1",
+        "status": "closed",
+        "executed_qty": 0.000076,
+    })
+    client.get_balance_snapshot = Mock(return_value={"free": {"BTC": 0.000076}})
+    client.place_protective_oco = Mock(return_value={
+        "order_list_id": "oco-1",
+        "status": "EXECUTING",
+    })
+    client.get_protective_oco_status = Mock(return_value={
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [{"status": "NEW"}, {"status": "NEW"}],
+    })
+    return client
+
+
+def test_only_exact_binance_spot_testnet_host_is_accepted():
+    client = _client()
+    assert is_binance_spot_testnet(client)
+    client.exchange.urls["api"]["public"] = "https://api.binance.com/api/v3"
+    assert not is_binance_spot_testnet(client)
+
+
+def test_testnet_order_smoke_submits_one_ioc_entry_then_verifies_oco():
+    client = _client()
+
+    result = run_order_smoke(client, "BTC/USDT", 5.0, sleep_fn=lambda _delay: None)
+
+    assert result["entry_order_id"] == "entry-1"
+    assert result["oco_order_list_id"] == "oco-1"
+    assert result["child_statuses"] == ["NEW", "NEW"]
+    client.place_order.assert_called_once()
+    entry_kwargs = client.place_order.call_args.kwargs
+    assert entry_kwargs["side"] == "buy"
+    assert entry_kwargs["order_type"] == "limit"
+    assert entry_kwargs["time_in_force"] == "IOC"
+    assert entry_kwargs["clientOrderId"].startswith("cs-smoke-")
+    client.place_protective_oco.assert_called_once()
+    client.get_protective_oco_status.assert_called_once_with("BTC/USDT", "oco-1")
+
+
+@pytest.mark.parametrize("budget", [0, -1, MAX_QUOTE_BUDGET + 0.01, float("inf")])
+def test_invalid_or_over_cap_budget_is_rejected_before_order(budget):
+    client = _client()
+    with pytest.raises(ValueError):
+        run_order_smoke(client, "BTC/USDT", budget)
+    client.place_order.assert_not_called()
+
+
+def test_production_host_is_rejected_before_any_order():
+    client = _client()
+    client.exchange.urls["api"]["public"] = "https://api.binance.com/api/v3"
+
+    with pytest.raises(RuntimeError, match="not Binance Spot Testnet"):
+        run_order_smoke(client, "BTC/USDT", 5.0)
+
+    client.place_order.assert_not_called()
+
+
+def test_ambiguous_entry_status_does_not_create_oco_or_retry():
+    client = _client()
+    client.place_order.return_value = {
+        "order_id": "entry-ambiguous",
+        "status": "unknown",
+        "executed_qty": 0.00001,
+    }
+
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        run_order_smoke(client, "BTC/USDT", 5.0)
+
+    client.place_order.assert_called_once()
+    client.place_protective_oco.assert_not_called()
+
+
+def test_oco_child_state_must_be_confirmed_active():
+    client = _client()
+    client.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [{"status": "NEW"}, {"status": "UNKNOWN"}],
+    }
+
+    with pytest.raises(RuntimeError, match="could not be verified active"):
+        run_order_smoke(client, "BTC/USDT", 5.0)
