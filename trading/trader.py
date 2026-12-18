@@ -1809,7 +1809,13 @@ class TradingBot:
     
     
                 else:
-                    pos["dynamic_stop_management"] = "disabled_static_exchange_oco"
+                    if pos.get("dynamic_stop_management") != "disabled_static_exchange_oco":
+                        pos["dynamic_stop_management"] = "disabled_static_exchange_oco"
+                        logger.warning(
+                            "Dynamic break-even/trailing updates are disabled for %s while its "
+                            "static Binance OCO is active; exchange-side stop/target levels remain unchanged.",
+                            symbol,
+                        )
                 # Persist trailing-stop / break-even changes every monitoring pass.
                 self._persist_state()
 
