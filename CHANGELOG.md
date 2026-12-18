@@ -50,3 +50,4 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - Binance integration is restricted to Spot Testnet; external order/OCO/restart lifecycle is not fully verified.
 - Real-money trading remains blocked. This is not a production-trading release.
 - CI tests are automated regression checks and do not prove exchange execution or profitability.
+- Distribution for this candidate is source-only; no signed Windows installer or executable is provided.
