@@ -44,38 +44,31 @@ def test_binance_entry_is_blocked_without_healthy_reconciled_user_stream(stream_
 
 
 
-def test_reconnect_clears_stream_gap_only_without_tracked_exposure():
-    empty_bot = object.__new__(TradingBot)
-    empty_bot.config = SimpleNamespace(exchange="binance", testnet=True)
-    empty_bot.binance_user_stream_state = {
+@pytest.mark.parametrize(
+    "positions,pending_orders",
+    [
+        ({}, {}),
+        ({}, {"entry-intent": {"symbol": "BTC/USDT"}}),
+        ({"BTC/USDT": {"quantity": 0.01}}, {}),
+    ],
+)
+def test_reconnect_never_clears_stream_gap_without_rest_reconciliation(
+    positions, pending_orders
+):
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.binance_user_stream_state = {
         "connected": False,
         "needs_rest_reconciliation": True,
         "last_error": "temporary disconnect",
     }
-    empty_bot.positions = {}
-    empty_bot.pending_orders = {}
-    empty_bot.recovery_required = False
-    empty_bot._persist_state = lambda: None
+    bot.positions = positions
+    bot.pending_orders = pending_orders
+    bot.recovery_required = False
+    bot._persist_state = lambda: None
 
-    empty_bot.mark_binance_user_stream_connected()
+    bot.mark_binance_user_stream_connected()
 
-    assert empty_bot.binance_user_stream_state["connected"] is True
-    assert empty_bot.binance_user_stream_state["needs_rest_reconciliation"] is False
-
-    exposed_bot = object.__new__(TradingBot)
-    exposed_bot.config = SimpleNamespace(exchange="binance", testnet=True)
-    exposed_bot.binance_user_stream_state = {
-        "connected": False,
-        "needs_rest_reconciliation": True,
-        "last_error": "temporary disconnect",
-    }
-    exposed_bot.positions = {"BTC/USDT": {"quantity": 0.01}}
-    exposed_bot.pending_orders = {}
-    exposed_bot.recovery_required = True
-    exposed_bot._persist_state = lambda: None
-
-    exposed_bot.mark_binance_user_stream_connected()
-
-    assert exposed_bot.binance_user_stream_state["connected"] is True
-    assert exposed_bot.binance_user_stream_state["needs_rest_reconciliation"] is True
-    assert exposed_bot.recovery_required is True
+    assert bot.binance_user_stream_state["connected"] is True
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert bot.recovery_required is True
