@@ -1245,6 +1245,8 @@ class TradingBot:
                     "local_key": local_key,
                     "symbol": local_item.get("symbol"),
                     "side": local_item.get("side"),
+                    "order_id": local_order_id or None,
+                    "client_order_id": local_client_id or None,
                 }
             if local_client_id:
                 tracked_client_ids[local_client_id] = {
@@ -1252,6 +1254,8 @@ class TradingBot:
                     "local_key": local_key,
                     "symbol": local_item.get("symbol"),
                     "side": local_item.get("side"),
+                    "order_id": local_order_id or None,
+                    "client_order_id": local_client_id or None,
                 }
 
         for position in position_report:
@@ -1264,6 +1268,8 @@ class TradingBot:
                     "symbol": position.get("symbol"),
                     "side": child.get("side"),
                     "order_list_id": protective.get("expected_order_list_id"),
+                    "order_id": child_id or None,
+                    "client_order_id": child_client_id or None,
                 }
                 if child_id:
                     tracked_order_ids[child_id] = child_ref
@@ -1306,6 +1312,12 @@ class TradingBot:
                     mismatch_reasons.append("symbol_mismatch")
                 if expected_side and order_side and expected_side != order_side:
                     mismatch_reasons.append("side_mismatch")
+                expected_order_id = str(local_ref.get("order_id") or "")
+                expected_client_id = str(local_ref.get("client_order_id") or "")
+                if expected_order_id and exchange_order_id and expected_order_id != exchange_order_id:
+                    mismatch_reasons.append("order_id_mismatch")
+                if expected_client_id and client_order_id and expected_client_id != client_order_id:
+                    mismatch_reasons.append("client_order_id_mismatch")
                 if mismatch_reasons:
                     mismatched_open_orders.append({
                         "order_id": exchange_order_id or None,
