@@ -316,8 +316,8 @@ class TradingBotPanel:
             btn.pack(side="right", padx=T.PAD_SM, pady=T.PAD_MD)
             if text == "▶ Start":
                 self._start_btn = btn
-                if live_trading_block_reason(self.config.exchange):
-                    btn.config(state="disabled", text="🔒 Simulator Only")
+                if live_trading_block_reason(self.config.exchange, getattr(self.config, "testnet", False)):
+                    btn.config(state="disabled", text="🔒 Binance Testnet Required")
             elif text == "⏹ Stop":
                 self._stop_btn = btn
                 self._stop_btn.config(state="disabled")
@@ -503,7 +503,7 @@ class TradingBotPanel:
                 parent=self.dlg,
             )
             return
-        block_reason = live_trading_block_reason(self.config.exchange)
+        block_reason = live_trading_block_reason(self.config.exchange, getattr(self.config, "testnet", False))
         if block_reason:
             messagebox.showwarning("Live Trading Disabled", block_reason, parent=self.dlg)
             self._set_running_ui(False)
@@ -575,11 +575,11 @@ class TradingBotPanel:
             self._status_bar.config(text="🟢  Bot: Running", bg=T.SUCCESS_DARK)
             return
 
-        block_reason = live_trading_block_reason(self.config.exchange)
+        block_reason = live_trading_block_reason(self.config.exchange, getattr(self.config, "testnet", False))
         if block_reason:
-            self._start_btn.config(state="disabled", text="🔒 Simulator Only")
+            self._start_btn.config(state="disabled", text="🔒 Binance Testnet Required")
             self._status_bar.config(
-                text="🔒 Live exchange order execution is disabled; Simulator only",
+                text="🔒 Production orders disabled; use Binance Spot Testnet or Simulator",
                 bg=T.WARNING,
             )
         else:
@@ -766,14 +766,14 @@ class TradingBotPanel:
                     )
             else:
                 status_text, status_color = (
-                    "🔒 LIVE EXECUTION DISABLED · Simulator only",
+                    "🔒 PRODUCTION EXECUTION DISABLED · Testnet validation only",
                     T.WARNING,
                 )
             self._status_bar.config(text=status_text, bg=status_color)
-            block_reason = live_trading_block_reason(exchange)
+            block_reason = live_trading_block_reason(exchange, getattr(self.config, "testnet", False))
             self._start_btn.config(
                 state=("disabled" if running or emergency_active or recovery_active or block_reason else "normal"),
-                text=("🔒 Simulator Only" if block_reason else "▶ Start"),
+                text=("🔒 Testnet Required" if block_reason else ("▶ Start Testnet" if exchange == "binance" else "▶ Start")),
             )
             bal = status.get("current_balance", 0)
             self._metric_labels["Balance"].config(text=f"{bal:.2f} USDT")
@@ -962,7 +962,7 @@ class TradingBotPanel:
         if not self._has_current_access():
             self.log("New trade rejected: Bot trial or Premium access has expired.", "warning")
             return
-        if live_trading_block_reason(self.config.exchange):
+        if live_trading_block_reason(self.config.exchange, getattr(self.config, "testnet", False)):
             self.log("Trade rejected by GUI safety policy: live exchange execution is disabled.", "warning")
             return
         if not self.bot:
@@ -1027,11 +1027,11 @@ class TradingBotPanel:
                     parent=self.dlg,
                 )
                 return
-            block_reason = live_trading_block_reason(self.config.exchange)
+            block_reason = live_trading_block_reason(self.config.exchange, getattr(self.config, "testnet", False))
             if block_reason:
                 self._auto_var.set(False)
                 self.auto_trade_enabled = False
-                self._auto_status_lbl.config(text="🔒 Simulator only", fg=T.WARNING)
+                self._auto_status_lbl.config(text="🔒 Binance Spot Testnet required", fg=T.WARNING)
                 messagebox.showwarning("Auto-Trade Disabled", block_reason, parent=self.dlg)
                 return
             if not self.bot or not self.bot.running:
