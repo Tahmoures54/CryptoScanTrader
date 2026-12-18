@@ -27,6 +27,7 @@ from tkinter import ttk
 from gui.dialogs.base_dialog import BaseDialog
 from gui.gui_helpers import LoadingOverlay, ToolTip, center_window, ConfirmDialog
 from gui.ui_theme import Theme, Styles
+from gui_safety_policy import live_trading_block_reason
 from trading.bot_config import BotConfig, load_config, save_config
 
 if TYPE_CHECKING:
@@ -303,6 +304,8 @@ class TradingBotPanel:
             btn.pack(side="right", padx=T.PAD_SM, pady=T.PAD_MD)
             if text == "▶ Start":
                 self._start_btn = btn
+                if live_trading_block_reason(self.config.exchange):
+                    btn.config(state="disabled", text="🔒 Simulator Only")
             elif text == "⏹ Stop":
                 self._stop_btn = btn
                 self._stop_btn.config(state="disabled")
@@ -479,6 +482,11 @@ class TradingBotPanel:
     # FIX: start_bot / stop_bot — کار با Singleton
     # ══════════════════════════════════════════════════════════════════
     def start_bot(self) -> None:
+        block_reason = live_trading_block_reason(self.config.exchange)
+        if block_reason:
+            messagebox.showwarning("Live Trading Disabled", block_reason, parent=self.dlg)
+            self._set_running_ui(False)
+            return
         if not self.bot:
             self._attach_bot()
         if not self.bot:
@@ -544,10 +552,19 @@ class TradingBotPanel:
             self._start_btn.config(state="disabled")
             self._stop_btn.config(state="normal")
             self._status_bar.config(text="🟢  Bot: Running", bg=T.SUCCESS_DARK)
+            return
+
+        block_reason = live_trading_block_reason(self.config.exchange)
+        if block_reason:
+            self._start_btn.config(state="disabled", text="🔒 Simulator Only")
+            self._status_bar.config(
+                text="🔒 Live exchange order execution is disabled; Simulator only",
+                bg=T.WARNING,
+            )
         else:
-            self._start_btn.config(state="normal")
-            self._stop_btn.config(state="disabled")
+            self._start_btn.config(state="normal", text="▶ Start")
             self._status_bar.config(text="🔴  Bot: Stopped", bg=T.PRIMARY)
+        self._stop_btn.config(state="disabled")
 
     # ══════════════════════════════════════════════════════════════════
     # Periodic Update
@@ -828,6 +845,9 @@ class TradingBotPanel:
     # FIX: _execute_bot_trade — از open_trade_from_signal استفاده می‌کند
     # ══════════════════════════════════════════════════════════════════
     def _execute_bot_trade(self, sig: dict) -> None:
+        if live_trading_block_reason(self.config.exchange):
+            self.log("Trade rejected by GUI safety policy: live exchange execution is disabled.", "warning")
+            return
         if not self.bot:
             self.log("Bot not initialized.", "error")
             return
@@ -880,6 +900,13 @@ class TradingBotPanel:
     def _toggle_auto_trade(self) -> None:
         self.auto_trade_enabled = self._auto_var.get()
         if self.auto_trade_enabled:
+            block_reason = live_trading_block_reason(self.config.exchange)
+            if block_reason:
+                self._auto_var.set(False)
+                self.auto_trade_enabled = False
+                self._auto_status_lbl.config(text="🔒 Simulator only", fg=T.WARNING)
+                messagebox.showwarning("Auto-Trade Disabled", block_reason, parent=self.dlg)
+                return
             if not self.bot or not self.bot.running:
                 messagebox.showwarning(
                     "Bot Not Running",
