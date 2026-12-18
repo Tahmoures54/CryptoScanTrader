@@ -2006,8 +2006,50 @@ class TradingBot:
                 return
             try:
                 cancel_protection(symbol, str(protection_id))
+                status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                if not callable(status_reader):
+                    raise RuntimeError("OCO cancellation status verification is unavailable.")
+                snapshot = status_reader(symbol, str(protection_id))
+                if not isinstance(snapshot, dict):
+                    raise RuntimeError("OCO cancellation status query returned a malformed response.")
+                list_status = str(
+                    snapshot.get("listOrderStatus") or snapshot.get("listStatusType") or ""
+                ).upper()
+                children = snapshot.get("child_order_statuses")
+                if list_status != "ALL_DONE" or not isinstance(children, list) or len(children) != 2:
+                    raise RuntimeError(
+                        "OCO cancellation is not confirmed terminal with exactly two child orders."
+                    )
+                child_ids = []
+                for child in children:
+                    if not isinstance(child, dict):
+                        raise RuntimeError("OCO cancellation returned a malformed child-order status.")
+                    child_id = str(child.get("order_id") or "").strip()
+                    child_status = str(child.get("status") or "").upper()
+                    child_symbol = child.get("symbol")
+                    try:
+                        child_filled = float(child.get("executed_qty") or 0.0)
+                    except (TypeError, ValueError):
+                        raise RuntimeError("OCO child fill quantity is unverifiable after cancellation.")
+                    if (
+                        not child_id
+                        or child_status != "CANCELED"
+                        or not is_valid_number(child_filled)
+                        or child_filled != 0
+                        or not child_symbol
+                        or str(child_symbol).replace("/", "").replace("-", "").upper()
+                        != str(symbol).replace("/", "").replace("-", "").upper()
+                    ):
+                        raise RuntimeError(
+                            "OCO children are not both confirmed canceled, unfilled, and matched to the position."
+                        )
+                    child_ids.append(child_id)
+                if len(set(child_ids)) != 2:
+                    raise RuntimeError("OCO cancellation child-order IDs are missing or duplicated.")
                 pos["protection_status"] = "cancelled_for_manual_close"
+                pos["protection_cancel_confirmed_at"] = datetime.now().isoformat()
                 pos.pop("protection_order_list_id", None)
+                pos.pop("protection_child_order_ids", None)
                 self._persist_state()
             except Exception as exc:
                 self.recovery_required = True
@@ -2015,7 +2057,7 @@ class TradingBot:
                 pos["protection_error"] = str(exc)[:300]
                 self._persist_state()
                 logger.critical(
-                    "OCO cancellation for %s is uncertain; refusing a second sell order.",
+                    "OCO cancellation for %s is uncertain or a child may have executed; refusing a second sell order.",
                     symbol,
                 )
                 return
