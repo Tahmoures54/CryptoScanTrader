@@ -13,13 +13,15 @@ Changes:
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Dict, List, Optional, Tuple
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from core.config import (WALLET_ADDRESS, DAILY_FREE_REFRESH_LIMIT, PLAN_PRICE_MAP, AMOUNT_TOLERANCE)
 from core.user_status import (
     get_status_summary,
+    verify_usdt_transaction,
 )
 from gui.dialogs.base_dialog import BaseDialog
 from gui.ui_theme import Theme
@@ -189,7 +191,7 @@ class PremiumWindow(BaseDialog):
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(T.PAD_MD, 2))
         tk.Label(
             content,
-            text="Premium purchases are temporarily unavailable while central subscription verification is being completed.",
+            text="Pay with USDT on TRON (TRC20). The application checks the public blockchain explorer and stores activation locally. This low-cost approach is not tamper-proof.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_SECONDARY,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
@@ -203,7 +205,7 @@ class PremiumWindow(BaseDialog):
 
         tk.Label(
             content,
-            text="Do not send funds or submit a transaction hash. This desktop build cannot securely activate subscriptions.",
+            text="Important: replay protection applies only to this installation. Reinstallation or local modification can bypass it. Keep your transaction receipt.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
@@ -726,22 +728,33 @@ class PremiumWindow(BaseDialog):
             ).pack(side="left", anchor="w")
 
     def _build_wallet_section(self, parent: tk.Widget) -> None:
-        notice = tk.Frame(parent, bg=T.WARNING_BG, highlightthickness=1, highlightbackground=T.BORDER)
-        notice.pack(fill="x", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_MD))
+        card = tk.Frame(parent, bg=T.BG_PANEL, highlightthickness=1, highlightbackground=T.BORDER)
+        card.pack(fill="x", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_MD))
         tk.Label(
-            notice,
-            text="Premium payment is temporarily unavailable",
+            card, text="USDT payment address (TRC20)",
             font=T.font(size=T.FONT_SM, weight="bold"),
-            bg=T.WARNING_BG, fg=T.WARNING_DARK,
-        ).pack(anchor="w", padx=_px(T.PAD_MD), pady=_pad(T.PAD_SM, 2))
+            bg=T.PRIMARY_GHOST, fg=T.PRIMARY_DARK,
+            padx=_px(T.PAD_MD), pady=_px(T.PAD_SM), anchor="w",
+        ).pack(fill="x")
+        inner = tk.Frame(card, bg=T.BG_PANEL)
+        inner.pack(fill="x", padx=_px(T.PAD_MD), pady=_px(T.PAD_MD))
         tk.Label(
-            notice,
-            text=("A secure central subscription ledger is not yet connected. "
-                  "Do not transfer USDT to any address or pay against a transaction hash. "
-                  "Existing local activation records are not accepted as proof of subscription."),
-            font=T.font(size=T.FONT_XS), bg=T.WARNING_BG, fg=T.TEXT_PRIMARY,
-            wraplength=590, justify="left",
-        ).pack(anchor="w", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_SM))
+            inner, text=WALLET_ADDRESS or "Payment wallet is not configured",
+            font=("Consolas", 9), bg=T.BG_APP, fg=T.TEXT_PRIMARY,
+            wraplength=500, justify="left", padx=_px(T.PAD_SM), pady=_px(T.PAD_SM),
+        ).pack(fill="x")
+        if WALLET_ADDRESS:
+            tk.Button(
+                inner, text="Copy wallet address",
+                command=lambda: (self._win.clipboard_clear(), self._win.clipboard_append(WALLET_ADDRESS)),
+                relief="flat", cursor="hand2",
+            ).pack(anchor="e", pady=_pad(T.PAD_XS, 0))
+        tk.Label(
+            inner,
+            text="Send the exact amount shown for the selected plan using USDT on TRON (TRC20) only. Transfers on other networks or in other tokens cannot be credited.",
+            font=T.font(size=T.FONT_XS), bg=T.BG_PANEL, fg=T.TEXT_SECONDARY,
+            wraplength=580, justify="left",
+        ).pack(anchor="w", pady=_pad(T.PAD_SM, 0))
 
     def _build_qr(self, parent: tk.Frame) -> None:
         if not _HAS_QR or not WALLET_ADDRESS:
@@ -779,42 +792,91 @@ class PremiumWindow(BaseDialog):
 
     def _build_tx_section(self, parent: tk.Widget) -> None:
         tk.Label(
-            parent,
-            text="Transaction submission is disabled until server-side verification and one-time ledger recording are deployed.",
-            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
+            parent, text="After the transfer is confirmed, paste its 64-character transaction hash:",
+            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_SECONDARY,
             wraplength=600, justify="left",
-        ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
+        ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_XS))
+        self._tx_entry = ttk.Entry(parent)
+        self._tx_entry.pack(fill="x", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
 
     def _update_price(self) -> None:
         months, price = _PLAN_MAP.get(self._plan_var.get(), (0, 0.0))
         if months and hasattr(self, "_price_lbl"):
-            self._price_lbl.config(text=f"Plan price: {price:.0f} USDT (purchases temporarily unavailable)")
+            self._price_lbl.config(text=f"Plan price: {price:.0f} USDT")
 
     def _build_footer_buttons(self) -> None:
         action = tk.Frame(self.footer, bg=T.BG_APP)
         action.pack(fill="x", expand=True, pady=_px(T.PAD_SM))
         self._verify_btn = tk.Button(
-            action, text="Premium activation unavailable",
+            action, text="Verify payment & Activate Premium",
             font=T.font(size=T.FONT_MD, weight="bold"),
-            bg=T.BG_PANEL, fg=T.TEXT_MUTED, relief="flat",
-            state="disabled", padx=_px(T.PAD_2XL), pady=_px(T.PAD_MD), bd=0,
+            bg=T.PRIMARY, fg=T.TEXT_ON_PRIMARY, relief="flat",
+            state="normal" if WALLET_ADDRESS else "disabled",
+            cursor="hand2", command=self._verify_and_activate,
+            padx=_px(T.PAD_2XL), pady=_px(T.PAD_MD), bd=0,
         )
         self._verify_btn.pack(side="top", fill="x")
         tk.Label(
             action,
-            text="Purchases will reopen only after central verification is deployed and tested.",
+            text="No server account or recurring hosting is used. Local activation is convenient, not tamper-proof.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=620, justify="center",
         ).pack(pady=_pad(T.PAD_XS, 0))
-
         self._progress = ttk.Progressbar(action, mode="indeterminate", length=300)
 
     def _verify_and_activate(self) -> None:
-        self.show_warning(
-            "Premium temporarily unavailable",
-            "Central subscription verification is not configured. "
-            "No payment should be sent, and local activation is intentionally blocked.",
-        )
+        if self._verifying:
+            return
+        tx_hash = self._tx_entry.get().strip() if hasattr(self, "_tx_entry") else ""
+        months, _price = _PLAN_MAP.get(self._plan_var.get(), (0, 0.0))
+        if not months:
+            self.show_warning("Select a plan", "Please select a valid Premium plan.")
+            return
+        if not tx_hash:
+            self.show_warning("Transaction hash required", "Paste the transaction hash after your transfer is confirmed.")
+            return
+        if not WALLET_ADDRESS:
+            self.show_warning("Payment unavailable", "The configured payment wallet is missing. Do not send funds.")
+            return
+
+        self._verifying = True
+        self._verify_btn.config(state="disabled", text="Checking blockchain…")
+        self._progress.pack(fill="x", pady=_pad(T.PAD_SM, 0))
+        self._progress.start(12)
+        threading.Thread(
+            target=self._verification_worker,
+            args=(tx_hash, months),
+            daemon=True,
+            name="premium-payment-verification",
+        ).start()
+
+    def _verification_worker(self, tx_hash: str, months: int) -> None:
+        try:
+            ok, message = verify_usdt_transaction(
+                tx_hash=tx_hash,
+                months=months,
+                device_id=getattr(self.app, "device_id", None),
+            )
+        except Exception:
+            logger.exception("Premium verification worker failed.")
+            ok, message = False, "Could not verify the transaction. Please try again later."
+        try:
+            self._win.after(0, lambda: self._on_verification_complete(ok, message))
+        except Exception:
+            logger.debug("Premium dialog closed before verification completed.")
+
+    def _on_verification_complete(self, ok: bool, message: str) -> None:
+        try:
+            if not self._dlg_exists():
+                return
+            if ok:
+                messagebox.showinfo("Premium activated", message, parent=self._win)
+                self._tx_entry.delete(0, "end")
+                self.close()
+            else:
+                messagebox.showwarning("Payment not activated", message, parent=self._win)
+        finally:
+            self._reset_verify_ui()
 
     def _reset_verify_ui(self) -> None:
         self._verifying = False

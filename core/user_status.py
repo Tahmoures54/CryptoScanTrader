@@ -13,6 +13,8 @@ Changes vs 2.0:
 """
 from __future__ import annotations
 
+import calendar
+import json
 import logging
 import os
 import re
@@ -23,6 +25,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.request import Request, urlopen
 
 from core.config import (
     AMOUNT_TOLERANCE,
@@ -351,7 +354,23 @@ def save_user_status(
         existing = _read_raw(did)
         if existing and existing.get("device_id") != did:
             raise StatusIntegrityError("Existing user status belongs to another device.")
-        st = _normalize(status, did)
+        # A stale in-memory snapshot must never erase transaction replay history.
+        incoming = dict(status)
+        old_hashes = existing.get("used_tx_hashes", []) if isinstance(existing, dict) else []
+        new_hashes = incoming.get("used_tx_hashes", [])
+        if not isinstance(old_hashes, list):
+            old_hashes = []
+        if not isinstance(new_hashes, list):
+            new_hashes = []
+        merged_hashes = []
+        seen_hashes = set()
+        for item in old_hashes + new_hashes:
+            normalized = str(item).lower()
+            if normalized and normalized not in seen_hashes:
+                seen_hashes.add(normalized)
+                merged_hashes.append(normalized)
+        incoming["used_tx_hashes"] = merged_hashes
+        st = _normalize(incoming, did)
         st["last_system_time"] = time.time()
         _write_raw(st, did)
 
@@ -371,10 +390,12 @@ def is_premium_active(
     device_id: Optional[str] = None,
     status: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    # A desktop-local plan field is never authoritative. Premium is denied
-    # until a central service issues and the client verifies a signed entitlement.
-    # This intentionally fails closed even if user_status.enc is edited locally.
-    return False
+    """Check the locally stored Premium period (best-effort, not tamper-proof)."""
+    st = status if status is not None else load_user_status(device_id)
+    if st.get("status_integrity_error") or st.get("plan") == "free":
+        return False
+    expiry = _parse_date(st.get("plan_expiry"))
+    return bool(expiry and _utc_today().date() <= expiry.date())
 
 def has_bot_access(
     device_id: Optional[str] = None,
@@ -489,114 +510,148 @@ def activate_premium_plan(
 # Payment Verification
 # ══════════════════════════════════════════════════════════════
 
+def _grant_verified_local_entitlement(
+    months: int,
+    tx_hash: str,
+    device_id: Optional[str] = None,
+) -> None:
+    """Atomically record a verified transfer and extend this installation's plan.
+
+    This is a local convenience ledger, not tamper-proof licensing. A user who
+    controls the machine can patch the client or alter/reset local state.
+    """
+    did = device_id or get_device_id()
+    normalized_hash = tx_hash.lower()
+    with _STATUS_LOCK, _cross_process_status_lock():
+        st = _read_raw(did)
+        if st and st.get("device_id") != did:
+            raise StatusIntegrityError("Existing user status belongs to another device.")
+        st = _normalize(st, did)
+        used = st.get("used_tx_hashes", [])
+        if not isinstance(used, list):
+            used = []
+        normalized_used = {str(item).lower() for item in used}
+        if normalized_hash in normalized_used:
+            raise ValueError("This transaction hash has already been used on this device.")
+
+        today = _utc_today().date()
+        current_expiry = _parse_date(st.get("plan_expiry"))
+        base_date = (
+            current_expiry.date()
+            if st.get("plan", "free") != "free"
+            and current_expiry is not None
+            and current_expiry.date() > today
+            else today
+        )
+        month_index = base_date.month - 1 + months
+        year = base_date.year + month_index // 12
+        month = month_index % 12 + 1
+        day = min(base_date.day, calendar.monthrange(year, month)[1])
+        expiry = datetime(year, month, day, tzinfo=timezone.utc)
+
+        used.append(normalized_hash)
+        st["used_tx_hashes"] = used
+        st["plan"] = f"{months}months"
+        st["plan_expiry"] = expiry.strftime("%Y-%m-%d")
+        st["last_system_time"] = time.time()
+        _write_raw(st, did)
+
+
 def _validate_tx_response(
     resp: Dict[str, Any],
     expected_amount: float,
     tx_hash: str,
 ) -> Tuple[bool, str]:
-    """
-    Validate the documented TronScan /api/transaction-info response.
-
-    IMPORTANT: trigger_info.parameter describes the contract call and is not
-    proof that a TRC20 Transfer event actually executed. Only a successful
-    event entry (status=0) from trc20TransferInfo is accepted.
-    """
+    """Accept only a confirmed, successful USDT TRC20 Transfer event."""
     if not isinstance(resp, dict) or not resp:
         return False, "TronScan returned no transaction data."
 
     returned_hash = resp.get("hash")
     if not isinstance(returned_hash, str) or returned_hash.lower() != tx_hash.lower():
         return False, "Transaction hash is missing or does not match the requested hash."
-
     if resp.get("confirmed") is not True:
         return False, "Transaction is not confirmed on the TRON blockchain."
-
     if resp.get("revert") is not False:
         return False, "Transaction execution status is missing or indicates a revert."
-
     if resp.get("contractRet") != "SUCCESS":
-        return False, f"Transaction failed: {resp.get('contractRet', 'UNKNOWN')}"
-
+        return False, f"Transaction failed: {resp.get('contractRet', 'UNKNOWN')}."
+    if resp.get("contract_type") != "trc20":
+        return False, "Transaction is not identified as a TRC20 transaction."
     confirmations = resp.get("confirmations")
     if isinstance(confirmations, bool) or not isinstance(confirmations, int) or confirmations < 1:
         return False, "Transaction confirmation count is missing or invalid."
-
-    # TronScan documents the sender at the top level using camelCase.
     if not isinstance(resp.get("ownerAddress"), str) or not resp["ownerAddress"]:
         return False, "Transaction sender (ownerAddress) is missing."
 
-    ts = resp.get("timestamp")
-    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
+    timestamp = resp.get("timestamp")
+    if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or timestamp <= 0:
         return False, "Transaction timestamp is missing or invalid."
-
     try:
-        tx_time = datetime.fromtimestamp(ts / 1000, tz=timezone.utc)
+        tx_time = datetime.fromtimestamp(timestamp / 1000, tz=timezone.utc)
     except (OverflowError, OSError, ValueError):
         return False, "Transaction timestamp is invalid."
-
-    now = datetime.now(timezone.utc)
-    age = now - tx_time
+    age = datetime.now(timezone.utc) - tx_time
     if age < timedelta(seconds=-60):
         return False, "Transaction timestamp is in the future."
     if age > timedelta(hours=MAX_TX_AGE_HOURS):
-        return False, (
-            f"Transaction too old ({age.days}d {age.seconds // 3600}h). "
-            f"Must be within {MAX_TX_AGE_HOURS}h."
-        )
+        return False, f"Transaction is older than the {MAX_TX_AGE_HOURS}-hour payment window."
 
+    if not WALLET_ADDRESS or not USDT_TOKEN_ID:
+        return False, "Payment wallet or USDT TRC20 contract is not configured."
     events = resp.get("trc20TransferInfo")
     if not isinstance(events, list) or not events:
         return False, "No TRC20 transfer event was found in the transaction."
 
-    # Accept only a successful parsed Transfer event. Decoded trigger_info
-    # parameters are deliberately never used as payment evidence.
-    matching_events = []
+    try:
+        expected = Decimal(str(expected_amount))
+    except (InvalidOperation, TypeError, ValueError):
+        return False, "Configured plan amount is invalid."
+
     for event in events:
         if not isinstance(event, dict):
             continue
-        if event.get("status") not in (0, "0"):
+        status = event.get("status")
+        if isinstance(status, bool) or status not in (0, "0"):
             continue
         if event.get("contract_address") != USDT_TOKEN_ID:
             continue
-        if event.get("symbol") != "USDT":
-            continue
-        if event.get("type") != "Transfer":
+        if event.get("symbol") != "USDT" or event.get("type") != "Transfer":
             continue
         if event.get("tokenType") not in (None, "trc20"):
             continue
         if event.get("to_address") != WALLET_ADDRESS:
             continue
-        matching_events.append(event)
-
-    if not matching_events:
-        return False, "No successful USDT transfer event to the configured wallet was found."
-
-    try:
-        expected = Decimal(str(expected_amount))
-    except InvalidOperation:
-        return False, "Configured plan amount is invalid."
-
-    for event in matching_events:
         try:
-            decimals = int(event.get("decimals"))
+            decimals = event.get("decimals")
             raw_amount = event.get("amount_str")
-            if decimals != 6 or not isinstance(raw_amount, (str, int)):
+            if isinstance(decimals, bool) or int(decimals) != 6:
                 continue
-            if isinstance(raw_amount, bool) or not re.fullmatch(r"[0-9]+", str(raw_amount)):
+            if isinstance(raw_amount, bool) or not isinstance(raw_amount, (str, int)):
                 continue
-            actual = Decimal(int(raw_amount)) / (Decimal(10) ** decimals)
+            if not re.fullmatch(r"[0-9]+", str(raw_amount)):
+                continue
+            actual = Decimal(int(raw_amount)) / (Decimal(10) ** 6)
         except (TypeError, ValueError, InvalidOperation, OverflowError):
             continue
-
-        # The sender pays network fees separately; the received TRC20 amount
-        # must match the advertised plan price exactly.
         if actual == expected:
             return True, ""
 
-    return False, (
-        f"No matching successful USDT transfer amount. Expected exactly "
-        f"{expected_amount:.2f} USDT."
+    return False, f"No successful USDT transfer to the configured wallet matched exactly {expected_amount:.2f} USDT."
+
+
+def _fetch_tronscan_transaction(tx_hash: str) -> Dict[str, Any]:
+    """Read one transaction from TronScan's public transaction-info endpoint."""
+    url = f"https://apilist.tronscanapi.com/api/transaction-info?hash={tx_hash}"
+    request = Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "CryptoScanTrader/1.0"},
     )
+    with urlopen(request, timeout=15) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("TronScan returned an unexpected response.")
+    return payload
+
 
 def verify_usdt_transaction(
     tx_hash: str,
@@ -604,22 +659,38 @@ def verify_usdt_transaction(
     fetch_func: Optional[Callable] = None,
     device_id: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """Fail closed: a desktop client must never grant Premium from a chain lookup.
-
-    Blockchain parsing and local replay protection are not a subscription ledger.
-    The central service must verify the transfer, atomically consume its tx hash,
-    write the entitlement, and issue a signed license before Premium can be enabled.
-    No local state is changed by this compatibility entry point.
-    """
+    """Verify a TRC20 transfer and grant a best-effort local Premium entitlement."""
     tx_hash = (tx_hash or "").strip()
     if not re.fullmatch(r"[0-9a-fA-F]{64}", tx_hash):
         return False, "Transaction hash must contain exactly 64 hexadecimal characters."
     if months not in VALID_PLAN_MONTHS:
         return False, f"Invalid months: {months}."
-    return False, (
-        "Central Premium verification is not configured. Local activation is disabled; "
-        "do not send a payment until the central subscription service is available."
-    )
+    if not WALLET_ADDRESS or not USDT_TOKEN_ID:
+        return False, "Payment wallet or USDT TRC20 contract is not configured."
+
+    did = device_id or get_device_id()
+    try:
+        current = load_user_status(did)
+        if current.get("status_integrity_error"):
+            return False, "Local account data failed its integrity check; payment was not activated."
+        used = current.get("used_tx_hashes", [])
+        if isinstance(used, list) and tx_hash.lower() in {str(item).lower() for item in used}:
+            return False, "This transaction hash has already been used on this device."
+
+        response = fetch_func(tx_hash) if fetch_func is not None else _fetch_tronscan_transaction(tx_hash)
+        valid, reason = _validate_tx_response(response, _PLAN_PRICE_MAP[months], tx_hash)
+        if not valid:
+            return False, reason
+
+        # Re-check under the cross-process lock to prevent simultaneous double grants.
+        _grant_verified_local_entitlement(months, tx_hash, did)
+        return True, "Payment verified. Premium is now active on this device."
+    except (OSError, TimeoutError, ValueError, StatusIntegrityError) as exc:
+        logger.warning("Local Premium verification failed: %s", exc)
+        return False, str(exc) or "Payment verification failed."
+    except Exception as exc:
+        logger.exception("Unexpected local Premium verification error.")
+        return False, "Could not verify the transaction. Please try again later."
 
 def verify_usdt_transaction_gui(
     tx_hash: str,
