@@ -22,6 +22,9 @@ from gui.dialogs.base_dialog import BaseDialog
 from gui.ui_theme import Theme
 
 logger = logging.getLogger(__name__)
+
+# Checkout is disabled until wallet, pricing, and payment verification are independently release-checked.
+PREMIUM_CHECKOUT_ENABLED = False
 T = Theme
 
 try:
@@ -136,7 +139,7 @@ class PremiumWindow(BaseDialog):
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(T.PAD_MD, 2))
         tk.Label(
             content,
-            text="Pay with USDT on TRON (TRC20). The application checks the public blockchain explorer and stores activation locally. This low-cost approach is not tamper-proof.",
+            text="Premium plans are shown for reference only. Checkout is disabled in this release. Do not send USDT.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_SECONDARY,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
@@ -144,13 +147,22 @@ class PremiumWindow(BaseDialog):
         self._build_status_banner(content)
         self._build_features_section(content)
         self._build_plan_section(content)
-        self._build_steps_section(content)
-        self._build_wallet_section(content)
-        self._build_tx_section(content)
+        if PREMIUM_CHECKOUT_ENABLED:
+            self._build_steps_section(content)
+            self._build_wallet_section(content)
+            self._build_tx_section(content)
+        else:
+            tk.Label(
+                content,
+                text="Premium checkout is disabled in this release. Do not send USDT. Payment activation will be enabled only after independent verification.",
+                font=T.font(size=T.FONT_SM, weight="bold"),
+                bg=T.BG_APP, fg=T.DANGER_DARK,
+                wraplength=620, justify="left",
+            ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
 
         tk.Label(
             content,
-            text="Important: replay protection applies only to this installation. Reinstallation or local modification can bypass it. Keep your transaction receipt.",
+            text="Payment activation is unavailable in this release. Do not transfer funds or submit a transaction hash.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
@@ -281,14 +293,15 @@ class PremiumWindow(BaseDialog):
 
         tk.Button(
             cta,
-            text="💎  Upgrade Now — Start in 60 Seconds",
+            text=("💎  Upgrade Now — Start in 60 Seconds" if PREMIUM_CHECKOUT_ENABLED else "Premium checkout unavailable"),
             font=T.font(size=T.FONT_MD, weight="bold"),
             bg=T.PRIMARY, fg=T.TEXT_ON_PRIMARY,
             activebackground=T.PRIMARY_DARK,
             activeforeground=T.TEXT_ON_PRIMARY,
-            relief="flat", cursor="hand2",
+            relief="flat", cursor="arrow" if not PREMIUM_CHECKOUT_ENABLED else "hand2",
+            state="normal" if PREMIUM_CHECKOUT_ENABLED else "disabled",
             padx=_px(T.PAD_2XL), pady=_px(T.PAD_MD), bd=0,
-            command=lambda: self._nb.select(2),
+            command=(lambda: self._nb.select(2)) if PREMIUM_CHECKOUT_ENABLED else (lambda: None),
         ).pack(fill="x")
 
         tk.Label(
@@ -443,6 +456,15 @@ class PremiumWindow(BaseDialog):
     # ══════════════════════════════════════════════════════════
 
     def _build_payment_tab(self) -> None:
+        if not PREMIUM_CHECKOUT_ENABLED:
+            tk.Label(
+                self._tab_payment,
+                text="Premium checkout is disabled in this release. Do not send USDT.",
+                font=T.font(size=T.FONT_MD, weight="bold"),
+                bg=T.BG_APP, fg=T.DANGER_DARK,
+                wraplength=560, justify="center",
+            ).pack(expand=True, padx=_px(T.PAD_LG), pady=_px(T.PAD_XL))
+            return
         canvas    = tk.Canvas(self._tab_payment, bg=T.BG_APP, highlightthickness=0)
         scrollbar = ttk.Scrollbar(self._tab_payment, orient="vertical", command=canvas.yview)
         scroll_frame = tk.Frame(canvas, bg=T.BG_APP)
@@ -640,23 +662,26 @@ class PremiumWindow(BaseDialog):
         action = tk.Frame(self.footer, bg=T.BG_APP)
         action.pack(fill="x", expand=True, pady=_px(T.PAD_SM))
         self._verify_btn = tk.Button(
-            action, text="Verify payment & Activate Premium",
+            action, text=("Verify payment & Activate Premium" if PREMIUM_CHECKOUT_ENABLED else "Premium checkout unavailable"),
             font=T.font(size=T.FONT_MD, weight="bold"),
             bg=T.PRIMARY, fg=T.TEXT_ON_PRIMARY, relief="flat",
-            state="normal" if WALLET_ADDRESS else "disabled",
+            state="normal" if PREMIUM_CHECKOUT_ENABLED and WALLET_ADDRESS else "disabled",
             cursor="hand2", command=self._verify_and_activate,
             padx=_px(T.PAD_2XL), pady=_px(T.PAD_MD), bd=0,
         )
         self._verify_btn.pack(side="top", fill="x")
         tk.Label(
             action,
-            text="No server account or recurring hosting is used. Local activation is convenient, not tamper-proof.",
+            text=("No server account or recurring hosting is used. Local activation is convenient, not tamper-proof." if PREMIUM_CHECKOUT_ENABLED else "Payments are disabled. Do not transfer funds."),
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=620, justify="center",
         ).pack(pady=_pad(T.PAD_XS, 0))
         self._progress = ttk.Progressbar(action, mode="indeterminate", length=300)
 
     def _verify_and_activate(self) -> None:
+        if not PREMIUM_CHECKOUT_ENABLED:
+            self.show_warning("Checkout unavailable", "Premium payments are disabled in this release. Do not send USDT.")
+            return
         if self._verifying:
             return
         tx_hash = self._tx_entry.get().strip() if hasattr(self, "_tx_entry") else ""

@@ -557,6 +557,7 @@ class TradingBot:
 
         position["protection_order_list_id"] = str(list_id)
         position["protection_status"] = "active"
+        position["dynamic_stop_management"] = "disabled_static_exchange_oco"
         position["protection_confirmed_at"] = datetime.now().isoformat()
         self.pending_orders.pop(intent_key, None)
         self._persist_state()
@@ -1754,48 +1755,66 @@ class TradingBot:
                     except Exception:
                         pass
 
-                # ── Break-Even (R-multiple based) ─────────────────
-                if not pos.get("break_even_active"):
-                    be_r     = float(getattr(self.config, "breakeven_at_r", 0.0))
-                    sl_dist  = abs(entry - float(pos["stop_loss"]))
-                    if be_r > 0 and sl_dist > 0:
-                        be_trigger_pct = be_r * (sl_dist / entry) * 100
-                    else:
-                        be_trigger_pct = float(
-                            getattr(self.config, "break_even_pct", 1.5)
+                # Exchange-native Binance OCO child orders are static. Do not
+                # mutate local stop/target values unless an exchange-side
+                # cancel/replace operation has been confirmed.
+                native_static_oco = (
+                    str(getattr(self.config, "exchange", "")).strip().lower() == "binance"
+                    and bool(getattr(self.config, "testnet", False))
+                    and pos.get("protection_status") == "active"
+                    and bool(pos.get("protection_order_list_id"))
+                )
+                if not native_static_oco:
+                    # ── Break-Even (R-multiple based) ─────────────────
+                    if not pos.get("break_even_active"):
+                        be_r     = float(getattr(self.config, "breakeven_at_r", 0.0))
+                        sl_dist  = abs(entry - float(pos["stop_loss"]))
+                        if be_r > 0 and sl_dist > 0:
+                            be_trigger_pct = be_r * (sl_dist / entry) * 100
+                        else:
+                            be_trigger_pct = float(
+                                getattr(self.config, "break_even_pct", 1.5)
+                            )
+    
+                        if pnl_pct >= be_trigger_pct:
+                            pos["stop_loss"] = (
+                                entry * 1.002 if side == "long" else entry * 0.998
+                            )
+                            pos["break_even_active"] = True
+                            logger.info("🛡️ Break-Even activated for %s", symbol)
+    
+                    # ── Trailing Stop ─────────────────────────────────
+                    if getattr(self.config, "trailing_stop", True):
+                        trail_trigger  = float(
+                            getattr(self.config, "trailing_activation_pct", 2.0)
                         )
-
-                    if pnl_pct >= be_trigger_pct:
-                        pos["stop_loss"] = (
-                            entry * 1.002 if side == "long" else entry * 0.998
-                        )
-                        pos["break_even_active"] = True
-                        logger.info("🛡️ Break-Even activated for %s", symbol)
-
-                # ── Trailing Stop ─────────────────────────────────
-                if getattr(self.config, "trailing_stop", True):
-                    trail_trigger  = float(
-                        getattr(self.config, "trailing_activation_pct", 2.0)
-                    )
-                    trail_distance = float(
-                        pos.get(
-                            "trailing_distance_pct",
-                            getattr(
-                                self.config,
+                        trail_distance = float(
+                            pos.get(
                                 "trailing_distance_pct",
-                                getattr(self.config, "stop_loss_percent", 2.0),
-                            ),
+                                getattr(
+                                    self.config,
+                                    "trailing_distance_pct",
+                                    getattr(self.config, "stop_loss_percent", 2.0),
+                                ),
+                            )
                         )
-                    )
-                    if pnl_pct >= trail_trigger:
-                        if side == "long":
-                            highest = float(pos.setdefault("highest_price", entry))
-                            if current_price > highest:
-                                pos["highest_price"] = current_price
-                                new_sl = current_price * (1 - trail_distance / 100.0)
-                                if new_sl > pos["stop_loss"]:
-                                    pos["stop_loss"] = new_sl
-
+                        if pnl_pct >= trail_trigger:
+                            if side == "long":
+                                highest = float(pos.setdefault("highest_price", entry))
+                                if current_price > highest:
+                                    pos["highest_price"] = current_price
+                                    new_sl = current_price * (1 - trail_distance / 100.0)
+                                    if new_sl > pos["stop_loss"]:
+                                        pos["stop_loss"] = new_sl
+    
+    
+                else:
+                    if pos.get("dynamic_stop_management") != "disabled_static_exchange_oco":
+                        pos["dynamic_stop_management"] = "disabled_static_exchange_oco"
+                        logger.warning(
+                            "Dynamic break-even/trailing updates are disabled for %s while its static Binance OCO is active.",
+                            symbol,
+                        )
                 # Persist trailing-stop / break-even changes every monitoring pass.
                 self._persist_state()
 
