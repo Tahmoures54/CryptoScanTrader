@@ -488,6 +488,14 @@ def test_binance_manual_close_cancels_oco_before_market_sell(tmp_path):
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-1",
         "status": "closed",
@@ -623,6 +631,14 @@ def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-partial",
         "status": "closed",
@@ -673,6 +689,14 @@ def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-open",
         "status": "open",
@@ -708,6 +732,14 @@ def test_emergency_stop_does_not_block_real_position_exit_path(tmp_path):
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-exit",
         "status": "closed",
@@ -788,6 +820,14 @@ def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.side_effect = TimeoutError("close response lost")
     bot.positions = {
         "BTC/USDT": {
@@ -902,6 +942,14 @@ def test_full_quantity_close_with_nonterminal_status_keeps_position_and_pnl(tmp_
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-still-open",
         "status": "open",
@@ -934,6 +982,14 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
+    bot.exchange.get_protective_oco_status.return_value = {
+        "orderListId": "98765",
+        "listOrderStatus": "ALL_DONE",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "CANCELED", "executed_qty": 0.0},
+        ],
+    }
     bot.exchange.place_order.return_value = {
         "order_id": "sell-canceled-partial",
         "status": "canceled",
