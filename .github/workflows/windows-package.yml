@@ -14,6 +14,7 @@ on:
       - "requirements.txt"
       - "CryptoScanTrader.spec"
       - "scripts/build_windows.ps1"
+      - "docs/EXCHANGE_OPERATIONS.md"
       - ".github/workflows/windows-package.yml"
   push:
     tags:
