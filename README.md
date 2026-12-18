@@ -6,11 +6,14 @@ CryptoScanTrader is a Python desktop application for cryptocurrency market scann
 
 ## Current status
 
+- **Version:** 6.0.2 release candidate.
+
 - **Application:** Python desktop GUI (Tkinter), with Windows as the primary target.
 - **Market scope:** Spot-oriented workflows.
 - **Recommended mode:** Local paper-trading simulator.
 - **Exchange integration:** Binance Spot Testnet adapters and read-only operator smoke checks exist. A complete live Binance Testnet order/OCO/restart cycle has not yet been independently verified.
 - **Real-money execution:** Intentionally blocked. Do not attempt to bypass the safety guards.
+- **Premium checkout:** Disabled in this release. Do not send USDT; payment activation will be restored only after independent verification.
 - **Research:** Backtesting and machine-learning outputs are experimental research aids, not proof of an edge.
 - **CI:** Python 3.10/3.11 regression matrix plus the full test suite. Passing CI does not validate external exchange behavior.
 - **License:** MIT. See [LICENSE](LICENSE). The software is provided without warranty, and the trading disclaimers above still apply.

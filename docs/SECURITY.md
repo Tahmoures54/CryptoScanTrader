@@ -45,10 +45,8 @@ Local state files are not a substitute for a trusted server-side ledger or tampe
 
 Before publishing a security report, remove API keys, account identifiers, local paths, private database content, and any personal information from logs and screenshots. Share a minimal reproducible description and affected commit references.
 
-## Premium subscriptions: local best-effort mode
+## Premium subscriptions: disabled in this release
 
-Premium checkout uses a local desktop ledger to avoid recurring server costs. The client queries TronScan's public transaction-info endpoint and accepts only a confirmed, successful TRC20 Transfer event matching the configured USDT contract, recipient wallet, exact plan amount (six decimals), transaction hash, and payment-age limit. Only a parsed transfer event with a success status is accepted; decoded call parameters and HTTP success alone are not payment evidence.
+Premium payment activation is disabled in the 6.0.2 release candidate. The codebase contains a local TRC20 verification path, but the payment screen must not accept or solicit funds until wallet ownership, the TRON network, USDT contract, displayed plan prices, transaction parsing, replay behavior, and user-facing activation have been independently verified. Do not send USDT in this release.
 
-Transaction hashes and entitlements are recorded in the encrypted, device-bound local status file and rechecked under a cross-process lock before activation. This prevents accidental reuse on the same installation and handles simultaneous local app instances. It is not strong anti-fraud protection: a determined user can patch the application, alter local files, reset the installation, or reuse a payment on another device. Do not describe this mode as a central ledger, signed license, or tamper-proof control.
-
-Before accepting payments, independently verify the configured wallet address, TRON network, USDT contract, and displayed plan prices. Keep transaction receipts. A future central service can replace this local mode if fraud or revenue exposure justifies its operating cost.
+If local best-effort activation is re-enabled later, it must be described accurately: device-local encryption and replay checks can deter accidental reuse but cannot prevent a determined user from patching the client, altering local files, resetting the installation, or reusing a payment on another device. It is not a central ledger or tamper-proof entitlement.

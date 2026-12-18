@@ -29,7 +29,7 @@ def test_plan_prices_come_from_authoritative_config():
     assert "PLAN_PRICE_MAP" in names
 
 
-def test_checkout_has_hash_entry_and_background_verification():
+def test_payment_worker_is_backgrounded_but_checkout_is_disabled_for_release():
     source = _premium_source()
     assert "self._tx_entry = ttk.Entry(parent)" in source
     assert "threading.Thread(" in source
@@ -61,3 +61,12 @@ def test_premium_copy_uses_the_separate_bot_trial_as_the_upgrade_boundary():
     assert "Unlimited" in source
     assert "95% of retail traders lose" not in source
     assert "_TESTIMONIALS" not in source
+
+
+def test_premium_checkout_is_disabled_consistently_in_all_user_entry_points():
+    source = _premium_source()
+    assert "PREMIUM_CHECKOUT_ENABLED = False" in source
+    assert 'state="normal" if PREMIUM_CHECKOUT_ENABLED and WALLET_ADDRESS else "disabled"' in source
+    assert "if not PREMIUM_CHECKOUT_ENABLED:" in source
+    assert "Premium payments are disabled in this release. Do not send USDT." in source
+    assert "Payments are disabled. Do not transfer funds." in source

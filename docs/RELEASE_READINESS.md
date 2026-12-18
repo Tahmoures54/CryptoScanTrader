@@ -2,7 +2,7 @@
 
 ## Current decision
 
-**Not ready for production real-money trading.**
+**Suitable only as an experimental desktop scanner/research tool with local paper trading. Not ready for production real-money trading or exchange order execution.**
 
 The project has a working desktop application structure, a growing regression suite, a paper-trading simulator, historical research tools, and Binance Spot Testnet-specific integration code. Those are meaningful engineering foundations, but they do not establish production readiness.
 
@@ -18,7 +18,7 @@ The project has a working desktop application structure, a growing regression su
 | Binance Spot Testnet | Partially implemented | Read-only REST and signed WebSocket smoke scripts; full external order/OCO lifecycle not verified |
 | Real-money execution | Blocked | Must remain disabled |
 | Security | Incomplete for production | No independent security audit or complete secret-history remediation evidence |
-| Premium/payment | Local best-effort mode | Confirmed USDT TRC20 event checks and an encrypted device-local replay ledger; determined local tampering remains possible |
+| Premium/payment | Disabled in this release candidate | Payment UI and activation are disabled pending independent verification of wallet, contract, transaction parsing, and user-facing activation |
 | Licensing and release packaging | License added (MIT); installer not yet built | No verified release/installer process established by this audit |
 
 ## Blocking gates before a production-trading claim
@@ -32,7 +32,9 @@ Run and independently review a controlled Binance Spot Testnet end-to-end test c
 Confirm that all previously exposed credentials have been revoked or rotated. Review Git history and all active branches/tags for secrets. Complete a threat model and independent review of authentication, encryption, local state integrity, update distribution, and exchange permissions.
 
 
-### P0: Premium subscription integrity (accepted local mode)
+### P0: Premium subscription integrity (deferred)
+
+Premium checkout remains disabled in this release candidate. Do not accept funds until the complete transaction-verification and activation path has been independently reviewed.
 
 - Validate a confirmed successful USDT TRC20 Transfer event, configured token contract, recipient, exact six-decimal plan amount, transaction hash, and payment age.
 - Persist the transaction hash and entitlement together under a cross-process lock; reject replay on the same installation.

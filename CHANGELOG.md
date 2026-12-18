@@ -3,7 +3,7 @@
 All notable changes to CryptoScanTrader are recorded here. The version shown
 by the application comes from `core/config.py` (`APP_VERSION`).
 
-## 6.0.1 — Release-hygiene pass (unreleased)
+## 6.0.1 — Release-hygiene pass
 
 ### Fixed
 - The bot panel's **Run Backtest** button no longer displays placeholder
@@ -31,3 +31,22 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - Backtests use completed public candles and a simplified fill model. They do
   not model order-book depth, market impact, or partial fills.
 - Continuous integration covers Python 3.10 and 3.11 only.
+
+
+## 6.0.2 — Release candidate (2026-12-18)
+
+### Added
+- Explicit fixed-notional and risk-percent position sizing controls in Bot Settings.
+- Regression coverage for Binance Spot Testnet static OCO stop/target consistency.
+
+### Changed
+- Free market scanning remains unlimited; Premium messaging now focuses on implemented bot access and workspace features.
+- Local break-even and trailing-stop changes are suspended while a confirmed static Binance OCO is active, preventing local/exchange stop levels from drifting apart.
+- Application version advanced to 6.0.2.
+
+### Safety and release scope
+- Premium checkout is disabled in this release. Do not send USDT; payment activation will return only after the payment path is independently verified.
+- Use the local paper-trading simulator as the recommended mode.
+- Binance integration is restricted to Spot Testnet; external order/OCO/restart lifecycle is not fully verified.
+- Real-money trading remains blocked. This is not a production-trading release.
+- CI tests are automated regression checks and do not prove exchange execution or profitability.

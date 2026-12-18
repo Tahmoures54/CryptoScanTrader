@@ -124,3 +124,25 @@ def test_partial_confirmed_entry_is_protected_while_recovery_lock_stays_active(t
     assert bot.exchange.place_protective_oco.call_args.kwargs["quantity"] == 0.4
     assert bot.positions["BTC/USDT"]["protection_status"] == "active"
     assert bot.recovery_required is True
+
+
+def test_binance_static_oco_keeps_local_stop_and_target_unchanged(tmp_path, monkeypatch):
+    bot = _bot(tmp_path, monkeypatch)
+    bot.config.trailing_stop = True
+    bot.config.trailing_activation_pct = 2.0
+    bot.config.break_even_pct = 1.5
+    bot.exchange.get_ticker.return_value = {"last": 104.0, "close": 104.0}
+    bot.positions["BTC/USDT"] = {
+        "side": "long", "entry_price": 100.0, "quantity": 1.0,
+        "stop_loss": 98.0, "take_profit": 105.0, "highest_price": 100.0,
+        "break_even_active": False, "trailing_distance_pct": 1.5,
+        "protection_status": "active", "protection_order_list_id": "oco-1",
+    }
+    bot._check_positions()
+    position = bot.positions["BTC/USDT"]
+    assert position["stop_loss"] == 98.0
+    assert position["take_profit"] == 105.0
+    assert position["highest_price"] == 100.0
+    assert position["break_even_active"] is False
+    assert position["dynamic_stop_management"] == "disabled_static_exchange_oco"
+    bot.exchange.place_protective_oco.assert_not_called()
