@@ -147,8 +147,8 @@ class PremiumWindow(BaseDialog):
         self._build_status_banner(content)
         self._build_features_section(content)
         self._build_plan_section(content)
-        self._build_steps_section(content)
         if PREMIUM_CHECKOUT_ENABLED:
+            self._build_steps_section(content)
             self._build_wallet_section(content)
             self._build_tx_section(content)
         else:
@@ -293,14 +293,15 @@ class PremiumWindow(BaseDialog):
 
         tk.Button(
             cta,
-            text="💎  Upgrade Now — Start in 60 Seconds",
+            text=("💎  Upgrade Now — Start in 60 Seconds" if PREMIUM_CHECKOUT_ENABLED else "Premium checkout unavailable"),
             font=T.font(size=T.FONT_MD, weight="bold"),
             bg=T.PRIMARY, fg=T.TEXT_ON_PRIMARY,
             activebackground=T.PRIMARY_DARK,
             activeforeground=T.TEXT_ON_PRIMARY,
-            relief="flat", cursor="hand2",
+            relief="flat", cursor="arrow" if not PREMIUM_CHECKOUT_ENABLED else "hand2",
+            state="normal" if PREMIUM_CHECKOUT_ENABLED else "disabled",
             padx=_px(T.PAD_2XL), pady=_px(T.PAD_MD), bd=0,
-            command=lambda: self._nb.select(2),
+            command=(lambda: self._nb.select(2)) if PREMIUM_CHECKOUT_ENABLED else (lambda: None),
         ).pack(fill="x")
 
         tk.Label(

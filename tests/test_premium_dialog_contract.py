@@ -70,3 +70,5 @@ def test_premium_checkout_is_disabled_consistently_in_all_user_entry_points():
     assert "if not PREMIUM_CHECKOUT_ENABLED:" in source
     assert "Premium payments are disabled in this release. Do not send USDT." in source
     assert "Payments are disabled. Do not transfer funds." in source
+    assert "self._build_steps_section(content)" in source
+    assert 'state="normal" if PREMIUM_CHECKOUT_ENABLED else "disabled"' in source
