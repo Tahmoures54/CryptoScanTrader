@@ -15,7 +15,7 @@ import pandas as pd
 
 from gui.gui_helpers import center_window
 from gui.ui_theme import Theme, Styles
-from gui.safety_policy import live_trading_block_reason
+from gui_safety_policy import live_trading_block_reason
 from core.utils import safe_float
 
 # Fallback for APPDATA_DIR
