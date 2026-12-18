@@ -191,6 +191,14 @@ class TradingBotPanel:
         self.dlg.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ── Access Check ──────────────────────────────────────────────────
+    def _has_current_access(self) -> bool:
+        """Re-read the local entitlement before every new bot-entry action."""
+        try:
+            return bool(self.app._has_bot_access())
+        except Exception:
+            logger.exception("Could not revalidate bot entitlement.")
+            return False
+
     def _check_access(self) -> bool:
         try:
             if not self.app._has_bot_access():
@@ -486,6 +494,15 @@ class TradingBotPanel:
     # FIX: start_bot / stop_bot — کار با Singleton
     # ══════════════════════════════════════════════════════════════════
     def start_bot(self) -> None:
+        if not self._has_current_access():
+            self._set_running_ui(False)
+            messagebox.showinfo(
+                "Bot Access Expired",
+                "Your Bot trial or Premium access is no longer active. "
+                "Existing positions are not stopped by this access check.",
+                parent=self.dlg,
+            )
+            return
         block_reason = live_trading_block_reason(self.config.exchange)
         if block_reason:
             messagebox.showwarning("Live Trading Disabled", block_reason, parent=self.dlg)
@@ -940,6 +957,11 @@ class TradingBotPanel:
     # FIX: _execute_bot_trade — از open_trade_from_signal استفاده می‌کند
     # ══════════════════════════════════════════════════════════════════
     def _execute_bot_trade(self, sig: dict) -> None:
+        # This method is reached by both manual and background auto-trading.
+        # Revalidate here as the final GUI-side gate for every new entry.
+        if not self._has_current_access():
+            self.log("New trade rejected: Bot trial or Premium access has expired.", "warning")
+            return
         if live_trading_block_reason(self.config.exchange):
             self.log("Trade rejected by GUI safety policy: live exchange execution is disabled.", "warning")
             return
@@ -995,6 +1017,16 @@ class TradingBotPanel:
     def _toggle_auto_trade(self) -> None:
         self.auto_trade_enabled = self._auto_var.get()
         if self.auto_trade_enabled:
+            if not self._has_current_access():
+                self._auto_var.set(False)
+                self.auto_trade_enabled = False
+                self._auto_status_lbl.config(text="🔒 Premium required", fg=T.WARNING)
+                messagebox.showinfo(
+                    "Bot Access Required",
+                    "Your Bot trial or Premium access is no longer active.",
+                    parent=self.dlg,
+                )
+                return
             block_reason = live_trading_block_reason(self.config.exchange)
             if block_reason:
                 self._auto_var.set(False)
@@ -1038,6 +1070,10 @@ class TradingBotPanel:
 
     def _auto_trade_worker(self) -> None:
         try:
+            # Do not scan or submit new entries after the entitlement expires.
+            if not self._has_current_access():
+                self.auto_trade_enabled = False
+                return
             if not self.bot or not self.bot.running:
                 return
             signals = getattr(self.app, "latest_signals", []) or []
