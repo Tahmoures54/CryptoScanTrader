@@ -1,7 +1,7 @@
 # source/gui/gui_main.py
 """
 Main application class for the Advanced Crypto Scanner.
-Version: 6.0.6 — Dynamic Strategy Config + Binance + Refresh Queue + Price Fix
+Version: see core.config.APP_VERSION (single source of truth).
 """
 from __future__ import annotations
 import matplotlib

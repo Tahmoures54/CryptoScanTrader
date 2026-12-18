@@ -437,7 +437,7 @@ class TradingBotPanel:
         _primary_btn(inner, "▶ Run Backtest",        self._run_backtest,            bg=T.PRIMARY).grid(row=0, column=4, padx=T.PAD_XL)
         _primary_btn(inner, "📊 Advanced Backtester", self._open_advanced_backtester, bg=T.INFO).grid(row=0, column=5, padx=T.PAD_SM)
         tk.Label(tab, text="📊 Results", font=T.font(size=T.FONT_SM, weight="bold"), bg=T.BG_APP, fg=T.PRIMARY).pack(anchor="w", padx=T.PAD_LG, pady=(T.PAD_SM, 0))
-        self._bt_vars["results_tree"] = _make_tree(tab, ("Metric", "Value", "Rating"), [220, 120, 100], height=6)
+        self._bt_vars["results_tree"] = _make_tree(tab, ("Metric", "Value", "Details"), [160, 160, 320], height=8)
 
     def _build_signals_tab(self) -> None:
         tab = tk.Frame(self._nb, bg=T.BG_APP)
@@ -1104,34 +1104,103 @@ class TradingBotPanel:
     # ══════════════════════════════════════════════════════════════════
     # Backtest
     # ══════════════════════════════════════════════════════════════════
+    # Strategy labels shown in the panel → identifiers understood by the
+    # research engine (backtesting.strategy_research.run_strategy_backtest).
+    _BT_STRATEGY_IDS: Dict[str, str] = {
+        "RSI": "indicator_rsi",
+        "MACD": "indicator_macd",
+        "BB": "indicator_bollinger",
+        "Composite": "indicator_combo",
+    }
+
     def _run_backtest(self) -> None:
         if self._backtest_running:
             return
+        label = str(self._bt_vars["strategy"].get()).strip()
+        strategy_id = self._BT_STRATEGY_IDS.get(label)
+        try:
+            days = int(str(self._bt_vars["period"].get()).strip())
+        except ValueError:
+            self._display_backtest_result(
+                [("Error", "Invalid period", "Enter a whole number of days.")]
+            )
+            return
+        if strategy_id is None:
+            self._display_backtest_result([("Error", "Unknown strategy", label)])
+            return
+
+        symbol = str(getattr(self.app, "selected_symbol", "") or "BTC/USDT")
+        timeframe = str(getattr(self.app, "timeframe", "") or "1h")
+        cfg_snapshot = {
+            "capital": float(getattr(self.config, "account_balance", 1000.0) or 1000.0),
+            "stop_loss_pct": float(getattr(self.config, "stop_loss_pct", 3.0)),
+            "take_profit_pct": float(getattr(self.config, "take_profit_pct", 6.0)),
+            "fee_pct": float(getattr(self.config, "trading_fee_pct", 0.1)),
+        }
+
         self._backtest_running = True
         self._bt_overlay = LoadingOverlay(self.dlg, text="Running backtest…")
         threading.Thread(
             target=self._backtest_worker,
+            args=(symbol, timeframe, days, strategy_id, label, cfg_snapshot),
             daemon=True,
             name="backtest-worker",
         ).start()
 
-    def _backtest_worker(self) -> None:
+    def _backtest_worker(
+        self,
+        symbol: str,
+        timeframe: str,
+        days: int,
+        strategy_id: str,
+        label: str,
+        cfg_snapshot: Dict[str, float],
+    ) -> None:
+        """Run the deterministic research engine on public Binance OHLCV data.
+
+        No result is generated unless the engine actually runs; on any failure
+        the error is shown instead of placeholder figures.
+        """
         try:
-            time.sleep(1.5)
-            results = [
-                ("Win Rate",    "62.5%",   "🟢 Good"),
-                ("Total Trades","48",      "—"),
-                ("Net P&L",     "+$312.40","🟢 Profit"),
-                ("Max Drawdown","8.2%",    "🟡 Medium"),
+            from backtesting.strategy_research import (
+                BinanceHistoricalDataProvider,
+                ResearchConfig,
+                run_strategy_backtest,
+            )
+
+            cfg = ResearchConfig(
+                symbol=symbol,
+                timeframe=timeframe,
+                days=days,
+                initial_capital=cfg_snapshot["capital"],
+                position_size_pct=10.0,
+                commission_pct=cfg_snapshot["fee_pct"],
+                slippage_pct=0.05,
+                stop_loss_pct=cfg_snapshot["stop_loss_pct"],
+                take_profit_pct=cfg_snapshot["take_profit_pct"],
+            )
+            cfg.validate()
+            df = BinanceHistoricalDataProvider().fetch(symbol, timeframe, days)
+            res = run_strategy_backtest(df, cfg, strategy=strategy_id)
+            note = f"{symbol} {timeframe} · {res.period_start[:10]} → {res.period_end[:10]}"
+            rows = [
+                ("Strategy", label, note),
+                ("Net P&L", f"{res.net_pnl:+.2f} USDT", f"{res.net_return_pct:+.2f}%"),
+                ("Total Trades", str(res.total_trades), f"W {res.wins} / L {res.losses}"),
+                ("Win Rate", f"{res.win_rate_pct:.2f}%", ""),
+                ("Profit Factor", f"{res.profit_factor:.2f}", ""),
+                ("Max Drawdown", f"{res.max_drawdown_pct:.2f}%", ""),
+                ("Sharpe Ratio", f"{res.sharpe_ratio:.2f}", ""),
+                ("Fees Paid", f"{res.fees_paid:.2f} USDT", ""),
             ]
-            if self._dlg_alive():
-                self.dlg.after(0, lambda: self._display_backtest_result(results))
         except Exception as e:
-            logger.error("Backtest worker error: %s", e)
+            logger.error("Backtest failed: %s", e, exc_info=True)
+            rows = [("Error", "Backtest did not run", str(e))]
         finally:
             self._backtest_running = False
-            if self._dlg_alive():
-                self.dlg.after(0, self._remove_overlay)
+        if self._dlg_alive():
+            self.dlg.after(0, lambda: self._display_backtest_result(rows))
+            self.dlg.after(0, self._remove_overlay)
 
     def _display_backtest_result(self, results: List[Tuple]) -> None:
         tree = self._bt_vars.get("results_tree")

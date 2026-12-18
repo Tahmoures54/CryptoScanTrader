@@ -23,6 +23,7 @@ Start with the [documentation index](docs/README.md).
 - [Exchange Testnet operations](docs/EXCHANGE_OPERATIONS.md)
 - [Security and credential handling](docs/SECURITY.md)
 - [Production and release readiness](docs/RELEASE_READINESS.md)
+- [Changelog](CHANGELOG.md)
 - [Strategy Research Lab](docs/STRATEGY_RESEARCH_LAB.md)
 - [Backtest validation assumptions](docs/ANALYSIS_VALIDATION.md)
 - [Opportunity learning and data provenance](docs/OPPORTUNITY_LEARNING.md)
@@ -31,7 +32,7 @@ Start with the [documentation index](docs/README.md).
 
 ## Requirements
 
-- Python 3.10 or newer
+- Python 3.10 or 3.11 (the versions covered by CI; other versions are untested)
 - Tkinter (normally included with standard Python installations)
 - Dependencies from `requirements.txt`
 
