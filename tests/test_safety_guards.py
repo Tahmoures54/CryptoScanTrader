@@ -438,6 +438,13 @@ def test_binance_entry_requires_confirmed_and_persisted_oco_protection(tmp_path)
         "client_order_id": "cs-oco-test",
         "status": "EXECUTING",
     }
+    bot.exchange.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "oco-child-2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
     position = {
         "quantity": 0.02,
         "stop_loss": 62000.0,
