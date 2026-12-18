@@ -460,8 +460,8 @@ class PremiumWindow(BaseDialog):
         tk.Label(
             cta,
             text=(
-                "No credit card. No account. "
-                "Pay with USDT (TRC20). Instant activation."
+                "Premium checkout is temporarily unavailable. "
+                "Do not send USDT until the subscription service is live."
             ),
             font=T.font(size=T.FONT_XS),
             bg=T.BG_APP, fg=T.TEXT_MUTED,

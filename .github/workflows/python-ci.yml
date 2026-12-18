@@ -54,5 +54,5 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest
-      - name: Run complete legacy suite
+      - name: Run complete test suite
         run: python -m pytest -q
