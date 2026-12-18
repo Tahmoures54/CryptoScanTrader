@@ -47,6 +47,6 @@ Before publishing a security report, remove API keys, account identifiers, local
 
 ## Premium subscriptions: disabled in this release
 
-Premium payment activation is disabled in the 6.0.2 release candidate. The codebase contains a local TRC20 verification path, but the payment screen must not accept or solicit funds until wallet ownership, the TRON network, USDT contract, displayed plan prices, transaction parsing, replay behavior, and user-facing activation have been independently verified. Do not send USDT in this release.
+Premium payment activation is disabled in the 6.0.2 source release. The codebase contains a local TRC20 verification path, but the payment screen must not accept or solicit funds until wallet ownership, the TRON network, USDT contract, displayed plan prices, transaction parsing, replay behavior, and user-facing activation have been independently verified. Do not send USDT in this release.
 
 If local best-effort activation is re-enabled later, it must be described accurately: device-local encryption and replay checks can deter accidental reuse but cannot prevent a determined user from patching the client, altering local files, resetting the installation, or reusing a payment on another device. It is not a central ledger or tamper-proof entitlement.
