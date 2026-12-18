@@ -7,8 +7,11 @@ urllib3>=1.26.0
 cryptography>=38.0.0
 python-dateutil>=2.8.0
 pytz>=2022.1
+matplotlib>=3.7,<4.0
+Pillow>=10.0,<13.0
+qrcode[pil]>=7.4,<9.0
 
 # sqlite3 and tkinter are included with standard Python distributions.
-# Optional charting / ML packages should be installed only when those features
-# are enabled in the user's environment.
+# GUI runtime dependencies: matplotlib and Pillow are imported by the main window.
+# qrcode adds wallet QR rendering; the UI has a fallback if QR generation fails.
 websocket-client>=1.8.0,<2.0.0
