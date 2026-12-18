@@ -495,7 +495,7 @@ class TradingBotPanel:
         try:
             if not self.bot.running:
                 self.bot.start()
-            self._set_running_ui(True)
+            self._update_status()
             self.log(f"✅ Bot started (Spot). Mode: {self.config.exchange.upper()}", "success")
         except Exception as exc:
             messagebox.showerror("Start Error", str(exc), parent=self.dlg)
@@ -506,7 +506,7 @@ class TradingBotPanel:
         try:
             if self.bot.running:
                 self.bot.stop()
-            self._set_running_ui(False)
+            self._update_status()
             self.log("⏹ Bot stopped.", "warning")
         except Exception as exc:
             messagebox.showerror("Stop Error", str(exc), parent=self.dlg)
@@ -766,7 +766,16 @@ class TradingBotPanel:
                 fg=T.SUCCESS_DARK if total_pnl >= 0 else T.DANGER_DARK,
             )
         except Exception:
-            pass
+            logger.exception("Could not refresh authoritative bot status")
+            try:
+                self._status_bar.config(
+                    text="⚠ BOT STATUS UNAVAILABLE · Verify exchange and recovery state",
+                    bg=T.DANGER,
+                )
+                self._start_btn.config(state="disabled")
+                self._recovery_btn.config(state="normal")
+            except Exception:
+                pass
 
     def _update_open_trades(self) -> None:
         if not self.bot:
