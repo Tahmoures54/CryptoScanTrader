@@ -80,6 +80,7 @@ def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
     bot.exchange.get_balance.return_value = 1000.0
     bot.exchange.place_order.return_value = {
         "order_id": "entry-1",
+        "client_order_id": "cs-entry-1",
         "status": "closed",
         "executed_qty": 0.25,
         "executed_price": 101.75,
@@ -111,6 +112,9 @@ def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
     position = bot.positions["BTC/USDT"]
     assert position["entry_price"] == 101.75
     assert position["quantity"] == 0.25
+    assert position["entry_order_id"] == "entry-1"
+    assert position["entry_client_order_id"] == "cs-entry-1"
+    assert position["entry_executed_qty"] == 0.25
     assert bot.state_file.exists()
 
 
