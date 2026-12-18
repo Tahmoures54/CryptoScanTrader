@@ -635,6 +635,13 @@ def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
         "client_order_id": "cs-oco-residual",
         "status": "EXECUTING",
     }
+    bot.exchange.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "oco-residual-child-1", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "oco-residual-child-2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
     bot.positions = {
         "BTC/USDT": {
             "side": "long",
@@ -938,6 +945,13 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
         "order_list_id": "98766",
         "client_order_id": "cs-oco-residual",
         "status": "EXECUTING",
+    }
+    bot.exchange.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "oco-residual-child-1", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "oco-residual-child-2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
     }
     bot.positions = {
         "BTC/USDT": {
