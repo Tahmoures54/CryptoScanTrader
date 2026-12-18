@@ -1214,8 +1214,74 @@ class TradingBot:
                             errors.append(
                                 f"Protective OCO status query failed for {symbol}: {str(exc)[:200]}"
                             )
+            entry_order_id = str(position.get("entry_order_id") or "")
+            entry_client_order_id = str(position.get("entry_client_order_id") or "")
+            entry_matches = []
+            for historical_order in history:
+                raw = historical_order.get("raw") or {}
+                raw_info = raw.get("info") if isinstance(raw, dict) else {}
+                raw_info = raw_info if isinstance(raw_info, dict) else {}
+                historical_client_id = str(
+                    historical_order.get("client_order_id")
+                    or raw.get("clientOrderId")
+                    or raw_info.get("clientOrderId")
+                    or raw_info.get("clientOrderID")
+                    or ""
+                )
+                id_match = bool(
+                    entry_order_id
+                    and str(historical_order.get("order_id") or "") == entry_order_id
+                )
+                client_match = bool(
+                    entry_client_order_id
+                    and historical_client_id == entry_client_order_id
+                )
+                if id_match or client_match:
+                    entry_matches.append(historical_order)
+
+            entry_order_report = {
+                "status": "not_recorded" if not (entry_order_id or entry_client_order_id) else "not_found_in_recent_history",
+                "order_id": entry_order_id or None,
+                "client_order_id": entry_client_order_id or None,
+                "verified": False,
+                "operator_review_required": True,
+            }
+            if len(entry_matches) == 1:
+                matched_entry = entry_matches[0]
+                exchange_symbol = matched_entry.get("symbol")
+                exchange_side = str(matched_entry.get("side") or "").lower()
+                symbol_matches = (
+                    normalize_market_symbol(exchange_symbol)
+                    == normalize_market_symbol(symbol)
+                    if exchange_symbol else False
+                )
+                side_matches = exchange_side == "buy"
+                entry_order_report.update({
+                    "status": "matched" if symbol_matches and side_matches else "identity_mismatch",
+                    "exchange_symbol": exchange_symbol,
+                    "exchange_side": exchange_side,
+                    "executed_qty": matched_entry.get("executed_qty"),
+                    "executed_price": matched_entry.get("executed_price"),
+                    "exchange_status": matched_entry.get("status"),
+                    "symbol_matches": symbol_matches,
+                    "side_matches": side_matches,
+                    "verified": symbol_matches and side_matches,
+                    "operator_review_required": not (symbol_matches and side_matches),
+                })
+                if not symbol_matches or not side_matches:
+                    errors.append(f"Entry order identity mismatch for tracked position {symbol}")
+            elif len(entry_matches) > 1:
+                entry_order_report.update({
+                    "status": "ambiguous_multiple_history_matches",
+                    "match_count": len(entry_matches),
+                })
+                errors.append(f"Multiple historical entry orders match tracked position {symbol}")
+            elif entry_order_id or entry_client_order_id:
+                errors.append(f"Recorded entry order for {symbol} was not found in recent exchange history")
+
             position_report.append({
                 "symbol": symbol,
+                "entry_order": entry_order_report,
                 "local_quantity": position.get("quantity"),
                 "exchange_free_base_balance": balance_snapshot.get("free", {}).get(base),
                 "exchange_locked_base_balance": balance_snapshot.get("used", {}).get(base),
@@ -2079,6 +2145,11 @@ class TradingBot:
                 "side":                "long",
                 "entry_price":         current_price,
                 "quantity":            qty,
+                # Preserve exchange identity after the submission intent is
+                # removed, so later recovery can attribute historical fills.
+                "entry_order_id":      execution.get("order_id"),
+                "entry_client_order_id": execution.get("client_order_id"),
+                "entry_executed_qty":  filled_qty,
                 "entry_fee_quote":     self._fee_in_quote(
                     execution, order["symbol"], fill_price,
                     getattr(self.config, "quote_currency", "USDT")
