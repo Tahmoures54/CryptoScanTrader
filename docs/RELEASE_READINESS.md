@@ -18,7 +18,7 @@ The project has a working desktop application structure, a growing regression su
 | Binance Spot Testnet | Partially implemented | Read-only REST and signed WebSocket smoke scripts; full external order/OCO lifecycle not verified |
 | Real-money execution | Blocked | Must remain disabled |
 | Security | Incomplete for production | No independent security audit or complete secret-history remediation evidence |
-| Premium/payment | Disabled in this release candidate | Payment UI and activation are disabled pending independent verification of wallet, contract, transaction parsing, and user-facing activation |
+| Premium/payment | Disabled in this source release | Payment UI and activation are disabled pending independent verification of wallet, contract, transaction parsing, and user-facing activation |
 | Licensing and release packaging | License added (MIT); installer not yet built | No verified release/installer process established by this audit |
 
 ## Blocking gates before a production-trading claim
@@ -34,7 +34,7 @@ Confirm that all previously exposed credentials have been revoked or rotated. Re
 
 ### P0: Premium subscription integrity (deferred)
 
-Premium checkout remains disabled in this release candidate. Do not accept funds until the complete transaction-verification and activation path has been independently reviewed.
+Premium checkout remains disabled in this source release. Do not accept funds until the complete transaction-verification and activation path has been independently reviewed.
 
 - Validate a confirmed successful USDT TRC20 Transfer event, configured token contract, recipient, exact six-decimal plan amount, transaction hash, and payment age.
 - Persist the transaction hash and entitlement together under a cross-process lock; reject replay on the same installation.
@@ -69,7 +69,7 @@ The repository is licensed under the MIT License (see `LICENSE`). The owner sele
 
 ## Release checklist
 
-- [x] Premium checkout disabled in this release candidate; no funds should be sent.
+- [x] Premium checkout disabled in this source release; no funds should be sent.
 - [ ] P0 Testnet order/OCO lifecycle completed and reviewed.
 - [ ] P0 Previously exposed credentials rotated; Git-history review completed.
 - [ ] P1 Independent security review and threat model completed.
