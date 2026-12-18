@@ -66,6 +66,7 @@ Use isolated Testnet funds and a bounded test plan. Do not improvise tests again
 - Never blindly resubmit an order after a timeout.
 - Never infer bot ownership solely from a spot asset balance.
 - Do not clear a recovery lock because an API request failed or returned incomplete data.
+- A successful WebSocket reconnect does not close a stream gap, even when local positions and pending intents are empty; unknown/manual account activity may have occurred while disconnected.
 - Treat missing order/fee information as unresolved; do not silently estimate exchange-reported fees.
 - Reconcile local intents, exchange orders, order lists, trades, and commissions before resuming.
 - If reconciliation is ambiguous, stop and investigate rather than guessing.
