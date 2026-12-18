@@ -1,14 +1,9 @@
 # source/gui/dialogs/premium_window.py
 """
-PremiumWindow v2.3 — Adjusted Pricing Edition
+PremiumWindow — transparent Premium value messaging.
 
-Changes:
-  - Updated plan prices to reflect true value:
-    1 Month: 39 USDT
-    3 Months: 99 USDT (15% off)
-    12 Months: 299 USDT (36% off)
-  - Updated ROI calculation to match new annual plan cost.
-  - Kept all v2.2 fixes and sales-optimized layout.
+Plan prices remain sourced from core.config. Marketing copy must describe
+implemented entitlements and must not imply investment returns or guarantees.
 """
 from __future__ import annotations
 
@@ -70,58 +65,18 @@ _PLAN_MAP: Dict[str, Tuple[int, float]] = {
     for label, months, price, _ in _PLANS
 }
 
-# ── مقایسه Free vs Premium (unchanged) ───────────────────────
+# Free scanning is intentionally unlimited. Premium extends access to the
+# existing bot workspace after its separate 7-day bot trial.
 _COMPARE_ROWS: List[Tuple[str, str, str]] = [
-    ("Market Scanning",      "Unlimited",                         "Unlimited"),
-    ("All 6 Strategies",     "✅",                                "✅"),
-    ("20+ Indicators",       "✅",                                "✅"),
-    ("Risk Assessment",      "✅",                                "✅"),
-    ("Paper Trading",        "✅",                                "✅"),
-    ("Backtesting",          "Limited",                           "✅ Full"),
-    ("AI Trade Learner",     "✅",                                "✅"),
-    ("AI Win Rate column",   "🔒 Locked",                         "✅ Unlocked"),
-    ("Trading Bot",          "7-day trial",                       "✅ Unlimited"),
-    ("Auto-Trade Mode",      "🔒 Locked",                         "✅ Unlocked"),
-    ("AI-filtered Bot",      "🔒 Locked",                         "✅ Unlocked"),
-    ("Priority Support",     "❌",                                "✅ WhatsApp"),
-    ("Early Feature Access", "❌",                                "✅ v7.0"),
+    ("Market Scanning", "Unlimited", "Unlimited"),
+    ("Trading Bot", "7-day trial", "Continued access while Premium is active"),
+    ("Bot workspace / backtesting", "Available during bot trial", "Available while Premium is active"),
 ]
 
-# ── Testimonials (unchanged) ─────────────────────────────────
-_TESTIMONIALS: List[Tuple[str, str, str]] = [
-    (
-        "The Paper Trading tab showed my real win rate was 38%, not 60%. "
-        "Fixed it in 2 weeks with the AI learner.",
-        "Ahmad R.", "Full-time Trader • Dubai",
-    ),
-    (
-        "Bot ran overnight, hit +6% TP on ETH. Risk engine blocked 2 High-Risk "
-        "signals. Woke up profitable.",
-        "Maria S.", "Software Engineer & Trader • London",
-    ),
-    (
-        "Learning Dashboard showed I always lost when RSI > 72. "
-        "That one insight saved me thousands.",
-        "Layla M.", "Quant Trader • Beirut",
-    ),
-]
-
-# ── Features (unchanged) ─────────────────────────────────────
 _FEATURES: List[str] = [
-    "Higher market-scan allowance and broader coin coverage",
-    "Premium backtesting and AI-assisted trade-learning tools",
-    "Additional trading-bot and automation capabilities",
-]
-
-# ── ROI Rows (UPDATED with new pricing) ──────────────────────
-_ROI_ROWS: List[Tuple[str, str, str]] = [
-    ("Average losing trade (no system)",    "−$85",      "DANGER"),
-    ("Bad trades per month (typical)",      "×4",        "NEUTRAL"),
-    ("Annual loss from avoidable mistakes", "−$1,020",   "DANGER"),
-    ("AI blocks ~40% of bad trades",        "+$408 saved","SUCCESS"),
-    ("Backtest win rate improvement",       "+$612/yr",  "SUCCESS"),
-    ("Annual Premium cost (12‑month plan)", "−$299/yr",  "MUTED"),
-    ("Net annual benefit",                  "≈ +$721",   "SUCCESS"),
+    "Keep access to the Trading Bot after the separate 7-day bot trial",
+    "Continue using the bot workspace, including its simulator and backtesting tools",
+    "Use the bot's configured strategy, execution and risk-control settings",
 ]
 
 
@@ -143,15 +98,6 @@ def _get_user_summary(app) -> dict:
     except Exception as exc:
         logger.error("_get_user_summary failed: %s", exc)
         return {}
-
-
-def _roi_color(tag: str) -> str:
-    return {
-        "DANGER":  T.DANGER_DARK,
-        "SUCCESS": T.SUCCESS_DARK,
-        "MUTED":   T.TEXT_MUTED,
-        "NEUTRAL": T.TEXT_PRIMARY,
-    }.get(tag, T.TEXT_SECONDARY)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -294,34 +240,6 @@ class PremiumWindow(BaseDialog):
                 wraplength=600, justify="left",
             ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
 
-    def _build_urgency_banner(self, parent: tk.Widget) -> None:
-        summary = _get_user_summary(self.app)
-        if summary.get("is_premium"):
-            return
-
-        if summary.get("trial_active"):
-            days = summary.get("trial_days_left", 0)
-            msg  = (
-                f"⏰  Your FREE trial expires in {days} day(s). "
-                "Upgrade now to keep full access."
-            )
-        else:
-            msg = (
-                "⚡  95% of retail traders lose because they lack a system. "
-                "Don't be one of them."
-            )
-
-        banner = tk.Frame(parent, bg="#B91C1C", pady=_px(T.PAD_SM))
-        banner.pack(fill="x", pady=_pad(0, T.PAD_MD))
-
-        tk.Label(
-            banner,
-            text=msg,
-            font=T.font(size=T.FONT_SM, weight="bold"),
-            bg="#B91C1C", fg="#FFFFFF",
-            wraplength=580, justify="center",
-        ).pack(padx=_px(T.PAD_XL))
-
     def _build_features_section(self, parent: tk.Widget) -> None:
         card = tk.Frame(
             parent, bg=T.BG_PANEL,
@@ -331,7 +249,7 @@ class PremiumWindow(BaseDialog):
 
         tk.Label(
             card,
-            text="🚀  What You Unlock with Premium",
+            text="🚀  What Premium Adds",
             font=T.font(size=T.FONT_SM, weight="bold"),
             bg=T.PRIMARY_GHOST, fg=T.PRIMARY_DARK,
             padx=_px(T.PAD_MD), pady=_px(T.PAD_SM),
@@ -356,91 +274,6 @@ class PremiumWindow(BaseDialog):
                 bg=T.BG_PANEL, fg=T.TEXT_SECONDARY,
                 anchor="w", justify="left",
             ).pack(anchor="w", pady=1)
-
-    def _build_roi_section(self, parent: tk.Widget) -> None:
-        card = tk.Frame(
-            parent, bg=T.BG_PANEL,
-            highlightthickness=1, highlightbackground=T.BORDER,
-        )
-        card.pack(fill="x", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_SM))
-
-        tk.Label(
-            card,
-            text="💰  The Real Cost of NOT Going Premium",
-            font=T.font(size=T.FONT_SM, weight="bold"),
-            bg="#FFF8E1", fg="#92400E",
-            padx=_px(T.PAD_MD), pady=_px(T.PAD_SM),
-            anchor="w",
-        ).pack(fill="x")
-
-        inner = tk.Frame(card, bg=T.BG_PANEL)
-        inner.pack(fill="x", padx=_px(T.PAD_XL), pady=_px(T.PAD_MD))
-
-        for i, (label, value, color_tag) in enumerate(_ROI_ROWS):
-            row_bg = T.BG_PANEL if i % 2 == 0 else T.BG_ROW_ALT
-            row    = tk.Frame(inner, bg=row_bg)
-            row.pack(fill="x")
-
-            tk.Label(
-                row,
-                text=label,
-                font=T.font(size=T.FONT_XS),
-                bg=row_bg, fg=T.TEXT_SECONDARY,
-                anchor="w", width=38,
-            ).pack(side="left", padx=_pad(0, T.PAD_SM))
-
-            tk.Label(
-                row,
-                text=value,
-                font=T.font(size=T.FONT_XS, weight="bold"),
-                bg=row_bg, fg=_roi_color(color_tag),
-                anchor="e",
-            ).pack(side="right", padx=_px(T.PAD_SM))
-
-    def _build_testimonials(self, parent: tk.Widget) -> None:
-        card = tk.Frame(
-            parent, bg=T.BG_PANEL,
-            highlightthickness=1, highlightbackground=T.BORDER,
-        )
-        card.pack(fill="x", padx=_px(T.PAD_MD), pady=_pad(0, T.PAD_SM))
-
-        tk.Label(
-            card,
-            text="💬  What Traders Are Saying",
-            font=T.font(size=T.FONT_SM, weight="bold"),
-            bg=T.PRIMARY_GHOST, fg=T.PRIMARY_DARK,
-            padx=_px(T.PAD_MD), pady=_px(T.PAD_SM),
-            anchor="w",
-        ).pack(fill="x")
-
-        inner = tk.Frame(card, bg=T.BG_PANEL)
-        inner.pack(fill="x", padx=_px(T.PAD_XL), pady=_px(T.PAD_MD))
-
-        for quote, name, role in _TESTIMONIALS:
-            t_frame = tk.Frame(
-                inner, bg=T.BG_APP,
-                highlightthickness=1, highlightbackground=T.BORDER,
-            )
-            t_frame.pack(fill="x", pady=_px(T.PAD_XS))
-
-            tk.Label(
-                t_frame,
-                text=f'"{quote}"',
-                font=T.font(size=T.FONT_XS),
-                bg=T.BG_APP, fg=T.TEXT_SECONDARY,
-                wraplength=560, justify="left",
-                padx=_px(T.PAD_MD),
-                pady=_px(T.PAD_SM),
-            ).pack(anchor="w")
-
-            tk.Label(
-                t_frame,
-                text=f"— {name}  |  {role}",
-                font=T.font(size=T.FONT_XS, weight="bold"),
-                bg=T.BG_APP, fg=T.TEXT_MUTED,
-                padx=_px(T.PAD_MD),
-                pady=_px(T.PAD_SM),
-            ).pack(anchor="e")
 
     def _build_upgrade_cta(self, parent: tk.Widget) -> None:
         cta = tk.Frame(parent, bg=T.BG_APP)
