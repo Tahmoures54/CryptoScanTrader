@@ -543,6 +543,54 @@ class TradingBot:
                     "Binance OCO was not confirmed active "
                     f"(reported status: {list_status or 'UNKNOWN'}); reconciliation required."
                 )
+
+            # An EXECUTING list response alone is not sufficient evidence that
+            # both protective child orders are live. Query each child by its
+            # exchange ID before marking the position protected.
+            status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+            if not callable(status_reader):
+                raise RuntimeError("Binance OCO child-order status verification is unavailable.")
+            snapshot = status_reader(symbol, str(list_id))
+            if not isinstance(snapshot, dict):
+                raise RuntimeError("Binance OCO status query returned a malformed response.")
+            snapshot_status = str(
+                snapshot.get("listOrderStatus") or snapshot.get("listStatusType") or ""
+            ).upper()
+            if snapshot_status != "EXECUTING":
+                raise RuntimeError(
+                    "Binance OCO list is not confirmed EXECUTING in the status snapshot."
+                )
+            children = snapshot.get("child_order_statuses")
+            if not isinstance(children, list) or len(children) != 2:
+                raise RuntimeError(
+                    "Binance OCO must expose exactly two verifiable protective child orders."
+                )
+            child_ids = []
+            for child in children:
+                if not isinstance(child, dict):
+                    raise RuntimeError("Binance OCO returned a malformed child-order status.")
+                child_id = str(child.get("order_id") or "").strip()
+                child_status = str(child.get("status") or "").upper()
+                child_symbol = child.get("symbol")
+                try:
+                    child_filled = float(child.get("executed_qty") or 0.0)
+                except (TypeError, ValueError):
+                    raise RuntimeError("Binance OCO child fill quantity is unverifiable.")
+                if (
+                    not child_id
+                    or child_status != "NEW"
+                    or not is_valid_number(child_filled)
+                    or child_filled != 0
+                    or not child_symbol
+                    or normalize_market_symbol(child_symbol) != normalize_market_symbol(symbol)
+                ):
+                    raise RuntimeError(
+                        "Binance OCO child orders are not both confirmed NEW, unfilled, "
+                        "and matched to the position symbol."
+                    )
+                child_ids.append(child_id)
+            if len(set(child_ids)) != 2:
+                raise RuntimeError("Binance OCO child-order IDs are missing or duplicated.")
         except Exception as exc:
             self.pending_orders[intent_key]["status"] = "protection_submission_unknown"
             self.pending_orders[intent_key]["error"] = str(exc)[:500]
@@ -556,6 +604,7 @@ class TradingBot:
             raise
 
         position["protection_order_list_id"] = str(list_id)
+        position["protection_child_order_ids"] = child_ids
         position["protection_status"] = "active"
         position["dynamic_stop_management"] = "disabled_static_exchange_oco"
         position["protection_confirmed_at"] = datetime.now().isoformat()
