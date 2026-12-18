@@ -15,6 +15,9 @@ by the application comes from `core/config.py` (`APP_VERSION`).
   no longer exist and was not run by CI.
 - The GUI module docstring no longer carries a conflicting version number.
 
+### Added
+- MIT `LICENSE`.
+
 ### Changed
 - CI step renamed from "legacy suite" to "complete test suite".
 
@@ -28,4 +31,3 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - Backtests use completed public candles and a simplified fill model. They do
   not model order-book depth, market impact, or partial fills.
 - Continuous integration covers Python 3.10 and 3.11 only.
-- No license is included yet. See `docs/RELEASE_READINESS.md`.

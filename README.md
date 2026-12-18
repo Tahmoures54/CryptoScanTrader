@@ -13,7 +13,7 @@ CryptoScanTrader is a Python desktop application for cryptocurrency market scann
 - **Real-money execution:** Intentionally blocked. Do not attempt to bypass the safety guards.
 - **Research:** Backtesting and machine-learning outputs are experimental research aids, not proof of an edge.
 - **CI:** Python 3.10/3.11 regression matrix plus the full test suite. Passing CI does not validate external exchange behavior.
-- **License:** No open-source license grant is currently included. See [License and distribution](docs/RELEASE_READINESS.md#license-and-distribution).
+- **License:** MIT. See [LICENSE](LICENSE). The software is provided without warranty, and the trading disclaimers above still apply.
 
 ## Documentation
 
