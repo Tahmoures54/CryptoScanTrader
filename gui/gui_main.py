@@ -386,6 +386,11 @@ class CryptoScannerApp:
 
     def _restore_refresh_controls(self):
         """Restore Refresh after a failed/empty request; run on the Tk thread."""
+        # A queued callback can run just before the worker's finally block.
+        # Wait for the worker to release the refresh lock before retrying.
+        if self._refresh_in_progress:
+            self.root.after(50, self._restore_refresh_controls)
+            return
         self.refresh_button.config(state="normal")
         if self._pending_refresh:
             self._pending_refresh = False
