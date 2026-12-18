@@ -15,6 +15,7 @@ import pandas as pd
 
 from gui.gui_helpers import center_window
 from gui.ui_theme import Theme, Styles
+from gui.safety_policy import live_trading_block_reason
 from core.utils import safe_float
 
 # Fallback for APPDATA_DIR
@@ -713,7 +714,7 @@ class SignalPerformanceWindow(tk.Toplevel):
         ctrl = tk.Frame(col_right, bg=T.BG_APP)
         ctrl.pack(fill="x")
 
-        self.btn_start_real = tk.Button(ctrl, text="▶  START REAL BOT", font=T.font(size=T.FONT_LG, weight="bold"), bg=T.SUCCESS, fg="white", cursor="hand2", padx=T.PAD_2XL, pady=T.PAD_MD, bd=0, command=self._start_real_bot)
+        self.btn_start_real = tk.Button(ctrl, text="🔒 LIVE TRADING DISABLED", font=T.font(size=T.FONT_LG, weight="bold"), bg=T.BG_PANEL, fg=T.TEXT_MUTED, cursor="arrow", padx=T.PAD_2XL, pady=T.PAD_MD, bd=0, command=self._start_real_bot, state="disabled")
         self.btn_start_real.pack(side="left", expand=True, fill="x", padx=(0, T.PAD_SM))
         self.btn_stop_real = tk.Button(ctrl, text="⏹  STOP BOT", font=T.font(size=T.FONT_LG, weight="bold"), bg=T.DANGER, fg="white", cursor="hand2", padx=T.PAD_2XL, pady=T.PAD_MD, bd=0, command=self._stop_real_bot)
         self.btn_stop_real.pack(side="left", expand=True, fill="x", padx=(T.PAD_SM, 0))
@@ -727,6 +728,11 @@ class SignalPerformanceWindow(tk.Toplevel):
             self.main_app.open_bot_panel()
 
     def _start_real_bot(self) -> None:
+        cfg = self._get_bot_config()
+        block_reason = live_trading_block_reason(cfg.get("exchange", ""))
+        if block_reason:
+            messagebox.showwarning("Live Trading Disabled", block_reason, parent=self)
+            return
         if not self.main_app: return
         if not self.main_app._has_bot_access():
             self.main_app._show_bot_locked()
@@ -759,12 +765,17 @@ class SignalPerformanceWindow(tk.Toplevel):
         bot = getattr(self.main_app, "trading_bot", None) if self.main_app else None
         is_running = bool(bot and getattr(bot, "running", False))
         if is_running:
-            self.real_bot_status_lbl.config(text="🟢 RUNNING (Live)", fg=T.SUCCESS_DARK)
+            self.real_bot_status_lbl.config(text="🟢 RUNNING (existing session)", fg=T.SUCCESS_DARK)
             self.btn_start_real.config(state="disabled", bg=T.BG_PANEL)
             self.btn_stop_real.config(state="normal",   bg=T.DANGER)
         else:
-            self.real_bot_status_lbl.config(text="🔴 STOPPED", fg=T.DANGER_DARK)
-            self.btn_start_real.config(state="normal",   bg=T.SUCCESS)
+            self.real_bot_status_lbl.config(
+                text="🔒 LIVE DISABLED — Testnet validation pending",
+                fg=T.WARNING_DARK,
+            )
+            self.btn_start_real.config(
+                state="disabled", text="🔒 LIVE TRADING DISABLED", bg=T.BG_PANEL
+            )
             self.btn_stop_real.config(state="disabled",  bg=T.BG_PANEL)
         self.after(2000, self._update_bot_status_loop)
 
