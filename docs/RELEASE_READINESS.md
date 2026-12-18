@@ -19,7 +19,7 @@ The project has a working desktop application structure, a growing regression su
 | Real-money execution | Blocked | Must remain disabled |
 | Security | Incomplete for production | No independent security audit or complete secret-history remediation evidence |
 | Premium/payment | Blocked / fail-closed | Desktop activation and checkout are disabled; no central ledger or signed entitlement service is deployed |
-| Licensing and release packaging | Incomplete | No license grant or verified release/installer process established by this audit |
+| Licensing and release packaging | License added (MIT); installer not yet built | No verified release/installer process established by this audit |
 
 ## Blocking gates before a production-trading claim
 
@@ -62,12 +62,11 @@ Confirm that all previously exposed credentials have been revoked or rotated. Re
 - Define a supported Python/Windows matrix and reproducible dependency lock strategy.
 - Build and test a distributable package/installer, including clean-machine installation and upgrade/uninstall paths.
 - Define versioning, changelog, rollback, crash-log handling, and user-data migration policies.
-- Publish a clear license before distributing the software as open source or under a third-party license.
 - Complete user-facing documentation and remove unsupported marketing or performance claims.
 
 ## License and distribution
 
-The current root README states that no license grant is included. Do not assume that public visibility on GitHub grants permission to reuse, modify, or redistribute the code. The repository owner must choose and add an appropriate license before claiming an open-source release. This document does not select a license on the owner's behalf.
+The repository is licensed under the MIT License (see `LICENSE`). The owner selected this license. Review the copyright holder line before distribution.
 
 ## Release checklist
 
@@ -77,7 +76,7 @@ The current root README states that no license grant is included. Do not assume 
 - [ ] P1 Research validation and untouched holdout completed.
 - [ ] P1 Installer/package tested on a clean Windows environment.
 - [ ] P1 Data migration, backup, rollback, and recovery documented.
-- [ ] License and third-party notices reviewed.
+- [x] License added (MIT); third-party notices still to be reviewed.
 - [ ] User guide, changelog, and known limitations reviewed.
 - [ ] No production trading capability enabled without a separate explicit safety review.
 
