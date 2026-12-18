@@ -90,6 +90,7 @@ class BinanceSpotTestnetUserStream:
         self._lock = threading.RLock()
         self._connected = False
         self._active_request_id: Optional[str] = None
+        self._active_subscription_id: Any = None
         self._subscribed = False
         self._successful_subscriptions = 0
 
@@ -158,6 +159,7 @@ class BinanceSpotTestnetUserStream:
                     self._app = app
                     self._subscribed = False
                     self._active_request_id = None
+                    self._active_subscription_id = None
                 app.run_forever(ping_interval=20, ping_timeout=10)
                 with self._lock:
                     authenticated_this_cycle = self._successful_subscriptions > successful_before
@@ -173,6 +175,7 @@ class BinanceSpotTestnetUserStream:
                     self._app = None
                     self._subscribed = False
                     self._active_request_id = None
+                    self._active_subscription_id = None
             if self._stop_event.wait(delay):
                 break
             delay = min(delay * 2.0, self._backoff_max)
@@ -218,6 +221,7 @@ class BinanceSpotTestnetUserStream:
             with self._lock:
                 if ws is not self._app or self._stop_event.is_set():
                     return
+                self._active_subscription_id = result["subscriptionId"]
                 self._subscribed = True
                 self._successful_subscriptions += 1
             self._set_connected(True)
@@ -225,6 +229,10 @@ class BinanceSpotTestnetUserStream:
 
         with self._lock:
             if ws is not self._app or not self._subscribed or self._stop_event.is_set():
+                return
+            # Binance WS API events are scoped to the subscription that
+            # produced them. Never accept frames from an unknown/stale id.
+            if payload.get("subscriptionId") != self._active_subscription_id:
                 return
         event = payload.get("event") if isinstance(payload.get("event"), dict) else payload
         if not isinstance(event, dict):
