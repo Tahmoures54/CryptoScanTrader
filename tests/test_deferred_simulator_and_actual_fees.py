@@ -187,6 +187,56 @@ def test_ccxt_parser_extracts_commissions_from_binance_fill_payload():
     ]
 
 
+def test_ccxt_parser_never_uses_order_or_last_price_as_fill_price():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    parsed = client._parse_order({
+        "id": "limit-1",
+        "symbol": "BTC/USDT",
+        "amount": 1.0,
+        "filled": 0.5,
+        "price": 100.0,
+        "last": 105.0,
+        "status": "closed",
+    })
+    assert parsed["executed_price"] is None
+
+
+def test_ccxt_parser_derives_fill_price_from_reported_quote_cost():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    parsed = client._parse_order({
+        "id": "market-1",
+        "symbol": "BTC/USDT",
+        "executedQty": "0.4",
+        "price": "999.0",
+        "info": {"cummulativeQuoteQty": "402.0"},
+        "status": "closed",
+    })
+    assert parsed["executed_qty"] == "0.4"
+    assert parsed["executed_price"] == pytest.approx(1005.0)
+
+
+def test_ccxt_parser_derives_weighted_fill_price_from_exchange_fills():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    parsed = client._parse_order({
+        "id": "market-2",
+        "symbol": "BTC/USDT",
+        "filled": 0.5,
+        "price": 999.0,
+        "info": {"fills": [
+            {"price": "100.0", "qty": "0.2"},
+            {"price": "102.0", "qty": "0.3"},
+        ]},
+        "status": "closed",
+    })
+    assert parsed["executed_price"] == pytest.approx(101.2)
+
+
 def test_ccxt_recovers_missing_order_fee_from_matching_trades():
     from trading.exchange_ccxt import CCXTClient
 
@@ -203,6 +253,56 @@ def test_ccxt_recovers_missing_order_fee_from_matching_trades():
     assert parsed["fee"] == [
         {"cost": 0.1, "currency": "USDT"},
         {"cost": 0.00001, "currency": "BTC"},
+    ]
+    client.exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
+
+
+def test_get_order_status_recovers_missing_commission_from_fills():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client._ensure_recv_window = Mock(side_effect=lambda params: params)
+    client.exchange = SimpleNamespace(
+        fetch_order=Mock(return_value={
+            "id": "status-42", "symbol": "BTC/USDT", "filled": 0.2,
+            "average": 100.0, "status": "closed",
+        }),
+        fetch_my_trades=Mock(return_value=[
+            {"order": "status-42", "fee": {"cost": 0.02, "currency": "USDT"}},
+        ]),
+    )
+    client._call = Mock(side_effect=lambda fn, *args, **kwargs: fn(*args, **kwargs))
+
+    result = client.get_order_status("BTC/USDT", "status-42")
+
+    assert result["fee"] == {"cost": 0.02, "currency": "USDT"}
+    client.exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
+
+
+def test_get_order_history_recovers_missing_commissions_in_one_symbol_batch():
+    from trading.exchange_ccxt import CCXTClient
+
+    client = object.__new__(CCXTClient)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client._ensure_recv_window = Mock(side_effect=lambda params: params)
+    client.exchange = SimpleNamespace(
+        fetch_closed_orders=Mock(return_value=[
+            {"id": "history-1", "symbol": "BTC/USDT", "filled": 0.1, "average": 100.0, "status": "closed"},
+            {"id": "history-2", "symbol": "BTC/USDT", "filled": 0.2, "average": 101.0, "status": "closed"},
+        ]),
+        fetch_my_trades=Mock(return_value=[
+            {"order": "history-1", "fee": {"cost": 0.01, "currency": "USDT"}},
+            {"order": "history-2", "fee": {"cost": 0.02, "currency": "USDT"}},
+        ]),
+    )
+    client._call = Mock(side_effect=lambda fn, *args, **kwargs: fn(*args, **kwargs))
+
+    result = client.get_order_history("BTC/USDT", 100)
+
+    assert [order["fee"] for order in result] == [
+        {"cost": 0.01, "currency": "USDT"},
+        {"cost": 0.02, "currency": "USDT"},
     ]
     client.exchange.fetch_my_trades.assert_called_once_with("BTC/USDT", None, 1000)
 
