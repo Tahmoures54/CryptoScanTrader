@@ -42,6 +42,30 @@ python scripts/binance_spot_testnet_stream_smoke.py --acknowledge-testnet
 
 A successful result confirms connection and signed subscription acknowledgement only. It does not prove that account events will be received during a trade or that the trading engine can safely reconcile an order lifecycle.
 
+
+## 3A. Run the existing bot in Binance Spot Testnet
+
+The desktop GUI now permits the bot controls when the selected exchange is
+Binance and the **Testnet** setting is explicitly enabled. Simulator remains
+available. Binance production mode and every other live exchange remain
+blocked.
+
+Before starting the bot:
+
+1. Select Binance, enable **Testnet**, and enter dedicated Spot Testnet API
+   credentials in the local settings.
+2. Confirm that the credentials are from Binance Spot Testnet, not a production
+   account. Never enable withdrawals on exchange API credentials.
+3. Confirm the Binance user stream reports connected and no REST reconciliation
+   warning is present. The bot rejects new entries while the stream is not
+   authenticated or reconciliation is required.
+4. Start with isolated Testnet funds and a small, bounded symbol list. The bot
+   uses market entries and attempts to install an exchange-native OCO after a
+   confirmed fill. If protection cannot be confirmed, it enters recovery lock.
+
+This GUI path is for Testnet validation only. It does not enable production
+trading and does not replace the full external lifecycle test plan below.
+
 ## 4. Before any future end-to-end Testnet order test
 
 A separately approved, controlled Testnet test plan must cover at least:
