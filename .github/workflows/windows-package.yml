@@ -17,7 +17,7 @@ on:
       - ".github/workflows/windows-package.yml"
   push:
     tags:
-      - "v*"
+      - "v6.0.2"
   workflow_dispatch:
 
 permissions:
@@ -47,7 +47,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CryptoScanTrader-6.0.2-Windows-x64
-          path: dist/CryptoScanTrader-6.0.2-Windows-x64.zip
+          path: |
+            dist/CryptoScanTrader-6.0.2-Windows-x64.zip
+            dist/CryptoScanTrader-6.0.2-Windows-x64.zip.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -58,4 +60,4 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          gh release create $tag dist/CryptoScanTrader-6.0.2-Windows-x64.zip --verify-tag --title "CryptoScanTrader $tag" --notes-file CHANGELOG.md
+          gh release create $tag dist/CryptoScanTrader-6.0.2-Windows-x64.zip dist/CryptoScanTrader-6.0.2-Windows-x64.zip.sha256 --verify-tag --title "CryptoScanTrader $tag" --notes-file CHANGELOG.md
