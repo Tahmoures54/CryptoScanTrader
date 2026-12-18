@@ -18,7 +18,7 @@ The project has a working desktop application structure, a growing regression su
 | Binance Spot Testnet | Partially implemented | Read-only REST and signed WebSocket smoke scripts; full external order/OCO lifecycle not verified |
 | Real-money execution | Blocked | Must remain disabled |
 | Security | Incomplete for production | No independent security audit or complete secret-history remediation evidence |
-| Premium/payment | Blocked / fail-closed | Desktop activation and checkout are disabled; no central ledger or signed entitlement service is deployed |
+| Premium/payment | Local best-effort mode | Confirmed USDT TRC20 event checks and an encrypted device-local replay ledger; determined local tampering remains possible |
 | Licensing and release packaging | License added (MIT); installer not yet built | No verified release/installer process established by this audit |
 
 ## Blocking gates before a production-trading claim
@@ -32,15 +32,12 @@ Run and independently review a controlled Binance Spot Testnet end-to-end test c
 Confirm that all previously exposed credentials have been revoked or rotated. Review Git history and all active branches/tags for secrets. Complete a threat model and independent review of authentication, encryption, local state integrity, update distribution, and exchange permissions.
 
 
-### P0: Premium subscription ledger
+### P0: Premium subscription integrity (accepted local mode)
 
-- Deploy a central account/entitlement service backed by a transactional database; the desktop client must not activate from a public block-explorer response or local file.
-- Validate the actual successful USDT TRC20 Transfer event server-side, including chain/network, token contract, recipient, exact base-unit amount/decimals, transaction success and confirmation.
-- Enforce a database-level unique constraint on transaction hash and atomically create the payment record plus entitlement. Prove concurrent replay produces one grant only.
-- Issue signed, expiring entitlements; pin the verification public key in the client. Never ship the signing private key or database credentials.
-- Add account recovery/device transfer, revocation, key rotation, refund/chargeback/manual-review handling, rate limits, audit events, privacy/retention and operational monitoring.
-- Run integration tests against a controlled test ledger and independently validate real TronScan response compatibility before accepting customer funds.
-- Keep checkout disabled until all above gates are deployed and verified. A local replay list or encrypted local state does not close this gate.
+- Validate a confirmed successful USDT TRC20 Transfer event, configured token contract, recipient, exact six-decimal plan amount, transaction hash, and payment age.
+- Persist the transaction hash and entitlement together under a cross-process lock; reject replay on the same installation.
+- Keep the limitation explicit: local encryption and replay protection deter casual misuse but can be bypassed by modifying or resetting the client.
+- No paid server or central ledger is required for the current low-cost operating model. Revisit central verification only if fraud or revenue exposure justifies recurring costs.
 
 ### P1: Trading correctness and observability
 
