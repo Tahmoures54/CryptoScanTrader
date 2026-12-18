@@ -660,8 +660,8 @@ class SignalPerformanceWindow(tk.Toplevel):
         warn = tk.Frame(main, bg=T.DANGER_BG, highlightthickness=1, highlightbackground=T.DANGER_DARK)
         warn.pack(fill="x", pady=(0, T.PAD_2XL))
         tk.Label(warn,
-                 text=("⚠️  WARNING: This section executes REAL trades on your exchange account using actual funds.\n"
-                       "Make sure you are satisfied with your Paper Trading and Backtest results before starting."),
+                 text=("🔒 LIVE ORDER EXECUTION IS DISABLED in this build.\n"
+                       "Complete end-to-end Binance Spot Testnet validation before enabling real orders."),
                  font=T.font(size=T.FONT_MD, weight="bold"),
                  bg=T.DANGER_BG, fg=T.DANGER_DARK, pady=T.PAD_MD).pack()
 
@@ -728,8 +728,7 @@ class SignalPerformanceWindow(tk.Toplevel):
             self.main_app.open_bot_panel()
 
     def _start_real_bot(self) -> None:
-        cfg = self._get_bot_config()
-        block_reason = live_trading_block_reason(cfg.get("exchange", ""))
+        block_reason = live_trading_block_reason("live")
         if block_reason:
             messagebox.showwarning("Live Trading Disabled", block_reason, parent=self)
             return
