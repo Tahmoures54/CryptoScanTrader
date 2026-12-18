@@ -885,7 +885,47 @@ class CCXTClient(ExchangeBase):
 
         filled = raw_order.get("filled", 0) or raw_order.get("executedQty", 0) or 0
         average = raw_order.get("average") or raw_order.get("avgPrice")
-        executed_price = average or raw_order.get("price") or raw_order.get("last") or None
+        executed_price = None
+        try:
+            candidate_average = float(average) if average is not None else 0.0
+            if candidate_average > 0:
+                executed_price = candidate_average
+        except (TypeError, ValueError):
+            pass
+
+        # An order's limit/request price (or the ticker's last price) is not
+        # evidence of its actual fill price. If CCXT omits average, derive a
+        # weighted average only from exchange-reported quote cost or fills.
+        if executed_price is None:
+            info = raw_order.get("info") or {}
+            quote_cost = raw_order.get("cost")
+            if quote_cost is None:
+                quote_cost = (
+                    info.get("cummulativeQuoteQty")
+                    or info.get("cumulativeQuoteQty")
+                )
+            try:
+                filled_value = float(filled or 0.0)
+                quote_cost_value = float(quote_cost) if quote_cost is not None else 0.0
+            except (TypeError, ValueError):
+                filled_value = quote_cost_value = 0.0
+            if filled_value > 0 and quote_cost_value > 0:
+                executed_price = quote_cost_value / filled_value
+            elif filled_value > 0:
+                raw_fills = info.get("fills") or []
+                fill_cost = 0.0
+                fill_qty = 0.0
+                for fill in raw_fills:
+                    try:
+                        price = float(fill.get("price") or 0.0)
+                        quantity = float(fill.get("qty") or fill.get("quantity") or 0.0)
+                    except (TypeError, ValueError):
+                        continue
+                    if price > 0 and quantity > 0:
+                        fill_cost += price * quantity
+                        fill_qty += quantity
+                if fill_qty > 0:
+                    executed_price = fill_cost / fill_qty
 
         # CCXT may expose commissions as fee/fees, while Binance's raw
         # create/fetch order payload can expose them in info.fills.
