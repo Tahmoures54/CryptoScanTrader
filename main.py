@@ -19,7 +19,7 @@ def setup_logging(debug: bool = False, log_file: str | None = None) -> logging.L
     level = logging.DEBUG if debug else logging.INFO
     fmt = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
     date_fmt = "%H:%M:%S"
-    handlers = [logging.StreamHandler(sys.stdout)]
+    handlers = [logging.StreamHandler(sys.stdout)] if sys.stdout is not None else [logging.NullHandler()]
 
     if log_file:
         try:
@@ -37,6 +37,7 @@ def setup_logging(debug: bool = False, log_file: str | None = None) -> logging.L
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="CryptoScanner", description="Advanced Crypto Scanner")
     p.add_argument("--version", "-v", action="store_true")
+    p.add_argument("--self-check", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--debug", "-d", action="store_true")
     p.add_argument("--log", metavar="FILE", default=None)
     return p
@@ -137,12 +138,26 @@ def main() -> None:
     args = parser.parse_args()
     logger = setup_logging(debug=args.debug, log_file=args.log)
 
+    if args.self_check:
+        try:
+            import tkinter
+            tkinter.Tcl()
+            from gui.splash_screen import SplashScreen  # noqa: F401
+            from gui.gui_main import CryptoScannerApp  # noqa: F401
+            logger.info("Frozen application self-check passed.")
+            return
+        except Exception:
+            logger.exception("Application self-check failed.")
+            sys.exit(1)
+
     if args.version:
         try:
             from core.config import APP_VERSION
-            print(f"CryptoScanner v{APP_VERSION}")
+            if sys.stdout is not None:
+                print(f"CryptoScanner v{APP_VERSION}")
         except ImportError:
-            print("CryptoScanner (version unknown)")
+            if sys.stdout is not None:
+                print("CryptoScanner (version unknown)")
         sys.exit(0)
 
     logger.info("=" * 50)
