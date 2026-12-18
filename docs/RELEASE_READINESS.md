@@ -69,6 +69,7 @@ The repository is licensed under the MIT License (see `LICENSE`). The owner sele
 
 ## Release checklist
 
+- [x] Premium checkout disabled in this release candidate; no funds should be sent.
 - [ ] P0 Testnet order/OCO lifecycle completed and reviewed.
 - [ ] P0 Previously exposed credentials rotated; Git-history review completed.
 - [ ] P1 Independent security review and threat model completed.
