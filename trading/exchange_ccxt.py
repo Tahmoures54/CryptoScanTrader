@@ -720,7 +720,7 @@ class CCXTClient(ExchangeBase):
             raw = self._call(self.exchange.fetch_order, order_id, formatted, params)
         except Exception:
             raw = self._call(self.exchange.fetch_order, order_id, formatted)
-        return self._parse_order(raw)
+        return self._enrich_order_fee_from_trades(self._parse_order(raw))
 
     def get_order_history(
         self, symbol: Optional[str] = None, limit: int = 100
@@ -745,7 +745,8 @@ class CCXTClient(ExchangeBase):
                     f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
                 ) from exc
 
-        return [self._parse_order(o) for o in (orders or [])]
+        parsed_orders = [self._parse_order(o) for o in (orders or [])]
+        return self._enrich_orders_fees_from_trades(parsed_orders)
 
     def get_positions(self) -> List[Dict[str, Any]]:
         if not self.futures:
