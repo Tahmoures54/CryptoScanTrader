@@ -1232,6 +1232,12 @@ class TradingBot:
                 ),
             })
 
+        if self.binance_user_stream_state.get("needs_rest_reconciliation"):
+            errors.append(
+                "Binance user-stream gap remains unresolved; a successful socket reconnect "
+                "does not replace explicit REST reconciliation."
+            )
+
         report = {
             "checked_at": datetime.now().isoformat(),
             "complete": not errors,
@@ -1646,7 +1652,13 @@ class TradingBot:
                     and value.get("symbol") == symbol
                 )
             }
-            if not self.positions and not self.pending_orders:
+            if (
+                not self.positions
+                and not self.pending_orders
+                and not getattr(self, "binance_user_stream_state", {}).get(
+                    "needs_rest_reconciliation", False
+                )
+            ):
                 self.recovery_required = False
             self._persist_state()
         log_trade({
