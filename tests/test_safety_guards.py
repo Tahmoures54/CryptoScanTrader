@@ -226,6 +226,65 @@ def test_recovery_inspection_matches_client_order_id_without_unlocking(tmp_path)
     assert bot.recovery_required is True
 
 
+def test_recovery_inspection_reports_untracked_open_exchange_orders_without_canceling(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.pending_orders = {}
+    bot.positions = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balances.return_value = {"USDT": 100.0}
+    bot.exchange.get_open_orders.return_value = [{
+        "order_id": "manual-order-9",
+        "client_order_id": "manual-client-9",
+        "symbol": "ETH/USDT",
+        "side": "buy",
+        "type": "limit",
+        "status": "open",
+    }]
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["untracked_open_orders"][0]["order_id"] == "manual-order-9"
+    assert report["untracked_open_orders"][0]["operator_review_required"] is True
+    bot.exchange.cancel_order.assert_not_called()
+    bot.exchange.cancel_protective_oco.assert_not_called()
+    assert bot.recovery_required is True
+    assert report["automatic_clear"] is False
+
+
+def test_recovery_inspection_flags_symbol_mismatch_for_tracked_open_order(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.pending_orders = {
+        "entry-intent-1": {
+            "symbol": "BTC/USDT",
+            "side": "buy",
+            "order_id": "exchange-order-1",
+            "client_order_id": "cs-known-1",
+        }
+    }
+    bot.positions = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balances.return_value = {"USDT": 100.0}
+    bot.exchange.get_open_orders.return_value = [{
+        "order_id": "exchange-order-1",
+        "client_order_id": "cs-known-1",
+        "symbol": "ETH/USDT",
+        "side": "buy",
+        "status": "open",
+    }]
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["mismatched_open_orders"][0]["reasons"] == ["symbol_mismatch"]
+    assert report["untracked_open_orders"] == []
+    assert bot.recovery_required is True
+
+
 def test_recovery_inspection_fails_closed_when_history_unavailable(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.recovery_required = True
