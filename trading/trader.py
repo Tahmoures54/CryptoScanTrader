@@ -1338,6 +1338,136 @@ class TradingBot:
                 ),
             })
 
+        # Every currently open exchange order must be attributable to a local
+        # pending intent or to a tracked position's recorded protective OCO.
+        # Unknown/manual orders are reported for operator review; they are never
+        # canceled or adopted automatically.
+        tracked_order_ids: Dict[str, Dict[str, Any]] = {}
+        tracked_client_ids: Dict[str, Dict[str, Any]] = {}
+        for local_key, local_item in self.pending_orders.items():
+            local_order_id = str(local_item.get("order_id") or "")
+            local_client_id = str(local_item.get("client_order_id") or "")
+            if local_order_id:
+                tracked_order_ids[local_order_id] = {
+                    "source": "pending_intent",
+                    "local_key": local_key,
+                    "symbol": local_item.get("symbol"),
+                    "side": local_item.get("side"),
+                    "order_id": local_order_id or None,
+                    "client_order_id": local_client_id or None,
+                }
+            if local_client_id:
+                tracked_client_ids[local_client_id] = {
+                    "source": "pending_intent",
+                    "local_key": local_key,
+                    "symbol": local_item.get("symbol"),
+                    "side": local_item.get("side"),
+                    "order_id": local_order_id or None,
+                    "client_order_id": local_client_id or None,
+                }
+
+        for position in position_report:
+            protective = position.get("protective_oco") or {}
+            for child in protective.get("child_orders") or []:
+                child_id = str(child.get("order_id") or "")
+                child_client_id = str(child.get("client_order_id") or "")
+                child_ref = {
+                    "source": "protective_oco",
+                    "symbol": position.get("symbol"),
+                    "side": child.get("side"),
+                    "order_list_id": protective.get("expected_order_list_id"),
+                    "order_id": child_id or None,
+                    "client_order_id": child_client_id or None,
+                }
+                if child_id:
+                    tracked_order_ids[child_id] = child_ref
+                if child_client_id:
+                    tracked_client_ids[child_client_id] = child_ref
+
+        untracked_open_orders: List[Dict[str, Any]] = []
+        mismatched_open_orders: List[Dict[str, Any]] = []
+        seen_open_order_ids: Dict[str, int] = {}
+        seen_open_client_ids: Dict[str, int] = {}
+        for order in open_orders:
+            raw = order.get("raw") or {}
+            raw_info = raw.get("info") if isinstance(raw, dict) else {}
+            raw_info = raw_info if isinstance(raw_info, dict) else {}
+            exchange_order_id = str(order.get("order_id") or "")
+            client_order_id = str(
+                order.get("client_order_id")
+                or raw.get("clientOrderId")
+                or raw_info.get("clientOrderId")
+                or raw_info.get("clientOrderID")
+                or ""
+            )
+            if exchange_order_id:
+                seen_open_order_ids[exchange_order_id] = seen_open_order_ids.get(exchange_order_id, 0) + 1
+            if client_order_id:
+                seen_open_client_ids[client_order_id] = seen_open_client_ids.get(client_order_id, 0) + 1
+
+            local_ref = (
+                tracked_order_ids.get(exchange_order_id) if exchange_order_id else None
+            ) or (
+                tracked_client_ids.get(client_order_id) if client_order_id else None
+            )
+            order_symbol = normalize_market_symbol(order.get("symbol"))
+            order_side = str(order.get("side") or "").lower()
+            if local_ref:
+                expected_symbol = normalize_market_symbol(local_ref.get("symbol"))
+                expected_side = str(local_ref.get("side") or "").lower()
+                mismatch_reasons = []
+                if expected_symbol and order_symbol and expected_symbol != order_symbol:
+                    mismatch_reasons.append("symbol_mismatch")
+                if expected_side and order_side and expected_side != order_side:
+                    mismatch_reasons.append("side_mismatch")
+                expected_order_id = str(local_ref.get("order_id") or "")
+                expected_client_id = str(local_ref.get("client_order_id") or "")
+                if expected_order_id and exchange_order_id and expected_order_id != exchange_order_id:
+                    mismatch_reasons.append("order_id_mismatch")
+                if expected_client_id and client_order_id and expected_client_id != client_order_id:
+                    mismatch_reasons.append("client_order_id_mismatch")
+                if mismatch_reasons:
+                    mismatched_open_orders.append({
+                        "order_id": exchange_order_id or None,
+                        "client_order_id": client_order_id or None,
+                        "matched_source": local_ref.get("source"),
+                        "expected_symbol": local_ref.get("symbol"),
+                        "exchange_symbol": order.get("symbol"),
+                        "expected_side": local_ref.get("side"),
+                        "exchange_side": order.get("side"),
+                        "reasons": mismatch_reasons,
+                        "operator_review_required": True,
+                    })
+            else:
+                untracked_open_orders.append({
+                    "order_id": exchange_order_id or None,
+                    "client_order_id": client_order_id or None,
+                    "symbol": order.get("symbol"),
+                    "side": order.get("side"),
+                    "type": order.get("type"),
+                    "status": order.get("status"),
+                    "operator_review_required": True,
+                })
+
+        duplicate_open_order_ids = [
+            order_id for order_id, count in seen_open_order_ids.items() if count > 1
+        ]
+        duplicate_open_client_order_ids = [
+            client_id for client_id, count in seen_open_client_ids.items() if count > 1
+        ]
+        for order_id in duplicate_open_order_ids:
+            errors.append(f"Exchange returned duplicate open order ID {order_id}")
+        for client_id in duplicate_open_client_order_ids:
+            errors.append(f"Exchange returned duplicate open client order ID {client_id}")
+        if untracked_open_orders:
+            errors.append(
+                f"{len(untracked_open_orders)} open exchange order(s) have no matching local intent or tracked protective order"
+            )
+        if mismatched_open_orders:
+            errors.append(
+                f"{len(mismatched_open_orders)} open exchange order(s) have mismatched local identity fields"
+            )
+
         if self.binance_user_stream_state.get("needs_rest_reconciliation"):
             errors.append(
                 "Binance user-stream gap remains unresolved; a successful socket reconnect "
@@ -1351,6 +1481,10 @@ class TradingBot:
             "automatic_clear": False,
             "balances_available": not any(e.startswith("Balance query") for e in errors),
             "open_orders_available": not any(e.startswith("Open-order query") for e in errors),
+            "untracked_open_orders": untracked_open_orders,
+            "mismatched_open_orders": mismatched_open_orders,
+            "duplicate_open_order_ids": duplicate_open_order_ids,
+            "duplicate_open_client_order_ids": duplicate_open_client_order_ids,
             "protective_order_lists_available": protective_lists_available,
             "binance_user_stream": {
                 "connected": bool(self.binance_user_stream_state.get("connected")),
