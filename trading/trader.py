@@ -1256,20 +1256,62 @@ class TradingBot:
                     if exchange_symbol else False
                 )
                 side_matches = exchange_side == "buy"
+                recorded_entry_qty = position.get("entry_executed_qty")
+                exchange_entry_qty = (
+                    matched_entry.get("executed_qty")
+                    if matched_entry.get("executed_qty") is not None
+                    else matched_entry.get("executed_quantity")
+                )
+                quantity_matches = None
+                try:
+                    recorded_qty_value = float(recorded_entry_qty)
+                    exchange_qty_value = float(exchange_entry_qty)
+                    if (
+                        is_valid_number(recorded_qty_value)
+                        and recorded_qty_value > 0
+                        and is_valid_number(exchange_qty_value)
+                        and exchange_qty_value > 0
+                    ):
+                        tolerance = max(
+                            1e-12,
+                            max(abs(recorded_qty_value), abs(exchange_qty_value)) * 1e-8,
+                        )
+                        quantity_matches = (
+                            abs(recorded_qty_value - exchange_qty_value) <= tolerance
+                        )
+                except (TypeError, ValueError):
+                    pass
+                identity_matches = symbol_matches and side_matches
+                verified = identity_matches and quantity_matches is True
+                if verified:
+                    entry_status = "matched"
+                elif not identity_matches:
+                    entry_status = "identity_mismatch"
+                elif quantity_matches is False:
+                    entry_status = "entry_quantity_mismatch"
+                else:
+                    entry_status = "entry_quantity_unverifiable"
                 entry_order_report.update({
-                    "status": "matched" if symbol_matches and side_matches else "identity_mismatch",
+                    "status": entry_status,
                     "exchange_symbol": exchange_symbol,
                     "exchange_side": exchange_side,
                     "executed_qty": matched_entry.get("executed_qty"),
+                    "recorded_entry_executed_qty": recorded_entry_qty,
+                    "exchange_entry_executed_qty": exchange_entry_qty,
+                    "quantity_matches": quantity_matches,
                     "executed_price": matched_entry.get("executed_price"),
                     "exchange_status": matched_entry.get("status"),
                     "symbol_matches": symbol_matches,
                     "side_matches": side_matches,
-                    "verified": symbol_matches and side_matches,
-                    "operator_review_required": not (symbol_matches and side_matches),
+                    "verified": verified,
+                    "operator_review_required": not verified,
                 })
-                if not symbol_matches or not side_matches:
+                if not identity_matches:
                     errors.append(f"Entry order identity mismatch for tracked position {symbol}")
+                elif quantity_matches is False:
+                    errors.append(f"Entry executed quantity mismatch for tracked position {symbol}")
+                elif quantity_matches is None:
+                    errors.append(f"Entry executed quantity could not be verified for tracked position {symbol}")
             elif len(entry_matches) > 1:
                 entry_order_report.update({
                     "status": "ambiguous_multiple_history_matches",
