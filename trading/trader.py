@@ -582,7 +582,8 @@ class TradingBot:
                     or not is_valid_number(child_filled)
                     or child_filled != 0
                     or not child_symbol
-                    or normalize_market_symbol(child_symbol) != normalize_market_symbol(symbol)
+                    or str(child_symbol).replace("/", "").replace("-", "").upper()
+                    != str(symbol).replace("/", "").replace("-", "").upper()
                 ):
                     raise RuntimeError(
                         "Binance OCO child orders are not both confirmed NEW, unfilled, "
