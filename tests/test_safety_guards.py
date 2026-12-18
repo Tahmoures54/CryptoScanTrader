@@ -80,6 +80,7 @@ def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
     bot.exchange.get_balance.return_value = 1000.0
     bot.exchange.place_order.return_value = {
         "order_id": "entry-1",
+        "client_order_id": "cs-entry-1",
         "status": "closed",
         "executed_qty": 0.25,
         "executed_price": 101.75,
@@ -111,6 +112,9 @@ def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
     position = bot.positions["BTC/USDT"]
     assert position["entry_price"] == 101.75
     assert position["quantity"] == 0.25
+    assert position["entry_order_id"] == "entry-1"
+    assert position["entry_client_order_id"] == "cs-entry-1"
+    assert position["entry_executed_qty"] == 0.25
     assert bot.state_file.exists()
 
 
@@ -224,6 +228,129 @@ def test_recovery_inspection_matches_client_order_id_without_unlocking(tmp_path)
     assert report["positions"][0]["balance_is_attributable_to_bot"] is False
     assert report["automatic_clear"] is False
     assert bot.recovery_required is True
+
+
+def test_recovery_inspection_attributes_tracked_position_to_entry_order_history(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.15,
+            "entry_price": 50000.0,
+            "entry_order_id": "entry-exchange-7",
+            "entry_client_order_id": "cs-entry-7",
+            "entry_executed_qty": 0.2,
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.15, "USDT": 100.0},
+        "used": {},
+        "total": {"BTC": 0.15, "USDT": 100.0},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = [{
+        "order_id": "entry-exchange-7",
+        "client_order_id": "cs-entry-7",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "status": "closed",
+        "executed_qty": 0.2,
+        "executed_price": 50000.0,
+    }]
+
+    report = bot.inspect_recovery()
+
+    entry = report["positions"][0]["entry_order"]
+    assert entry["status"] == "matched"
+    assert entry["verified"] is True
+    assert entry["executed_qty"] == 0.2
+    assert entry["recorded_entry_executed_qty"] == 0.2
+    assert entry["exchange_entry_executed_qty"] == 0.2
+    assert entry["quantity_matches"] is True
+    assert bot.recovery_required is True
+    assert report["automatic_clear"] is False
+
+
+def test_recovery_inspection_flags_entry_fill_quantity_mismatch(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.15,
+            "entry_price": 50000.0,
+            "entry_order_id": "entry-exchange-8",
+            "entry_client_order_id": "cs-entry-8",
+            "entry_executed_qty": 0.2,
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.15}, "used": {}, "total": {"BTC": 0.15},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = [{
+        "order_id": "entry-exchange-8",
+        "client_order_id": "cs-entry-8",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "status": "closed",
+        "executed_qty": 0.25,
+        "executed_price": 50000.0,
+    }]
+
+    report = bot.inspect_recovery()
+
+    entry = report["positions"][0]["entry_order"]
+    assert entry["status"] == "entry_quantity_mismatch"
+    assert entry["quantity_matches"] is False
+    assert entry["verified"] is False
+    assert any("Entry executed quantity mismatch" in error for error in report["errors"])
+    assert bot.recovery_required is True
+    assert report["automatic_clear"] is False
+
+
+def test_recovery_inspection_requires_exchange_entry_quantity(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.15,
+            "entry_price": 50000.0,
+            "entry_order_id": "entry-exchange-9",
+            "entry_client_order_id": "cs-entry-9",
+            "entry_executed_qty": 0.2,
+        }
+    }
+    bot.pending_orders = {}
+    bot.config = SimpleNamespace(quote_currency="USDT")
+    bot.exchange = Mock()
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.15}, "used": {}, "total": {"BTC": 0.15},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = [{
+        "order_id": "entry-exchange-9",
+        "client_order_id": "cs-entry-9",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "status": "closed",
+        "executed_price": 50000.0,
+    }]
+
+    report = bot.inspect_recovery()
+
+    entry = report["positions"][0]["entry_order"]
+    assert entry["status"] == "entry_quantity_unverifiable"
+    assert entry["quantity_matches"] is None
+    assert entry["verified"] is False
+    assert any("Entry executed quantity could not be verified" in error for error in report["errors"])
+    assert bot.recovery_required is True
+    assert report["automatic_clear"] is False
 
 
 def test_recovery_inspection_fails_closed_when_history_unavailable(tmp_path):
