@@ -53,6 +53,13 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
         "client_order_id": "cs-oco-testnet-001",
         "status": "EXECUTING",
     }
+    exchange.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "11", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "12", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
 
     first = _bot(tmp_path)
     first.exchange = exchange
