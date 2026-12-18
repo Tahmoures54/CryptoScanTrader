@@ -1,3 +1,4 @@
+from decimal import Decimal, ROUND_DOWN
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,6 +9,12 @@ from scripts.binance_spot_testnet_order_smoke import (
     is_binance_spot_testnet,
     run_order_smoke,
 )
+
+
+def _amount_to_precision(_symbol, value):
+    # CCXT truncates amount precision; ordinary formatting rounds up and can
+    # make a valid budget appear to exceed its hard cap.
+    return str(Decimal(str(value)).quantize(Decimal("0.000001"), rounding=ROUND_DOWN))
 
 
 def _client():
@@ -25,7 +32,7 @@ def _client():
             "limits": {"amount": {"min": 0.00001}, "cost": {"min": 1.0}},
         }),
         price_to_precision=Mock(side_effect=lambda _symbol, value: f"{value:.2f}"),
-        amount_to_precision=Mock(side_effect=lambda _symbol, value: f"{value:.6f}"),
+        amount_to_precision=Mock(side_effect=_amount_to_precision),
     )
     client.resolve_symbol = Mock(return_value="BTC/USDT")
     client.get_ticker = Mock(side_effect=[
