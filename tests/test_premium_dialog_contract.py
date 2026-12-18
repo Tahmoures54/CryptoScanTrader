@@ -42,3 +42,22 @@ def test_dialog_discloses_local_tampering_risk():
     source = _premium_source()
     assert "not tamper-proof" in source
     assert "TRC20" in source
+
+
+
+def test_premium_copy_does_not_sell_unlimited_scans_or_invented_roi():
+    source = _premium_source()
+    assert "Higher market-scan allowance" not in source
+    assert "_ROI_ROWS" not in source
+    assert "Net annual benefit" not in source
+    assert "40% of bad trades" not in source
+
+
+def test_premium_copy_uses_the_separate_bot_trial_as_the_upgrade_boundary():
+    source = _premium_source()
+    assert "7-day trial" in source
+    assert "Keep access to the Trading Bot after the separate 7-day bot trial" in source
+    assert "Market Scanning" in source
+    assert "Unlimited" in source
+    assert "95% of retail traders lose" not in source
+    assert "_TESTIMONIALS" not in source
