@@ -2699,6 +2699,11 @@ class TradingBot:
                 "side":                side,
                 "entry_price":         executed_price,
                 "quantity":            executed_qty,
+                # Preserve exchange identity so restart recovery can attribute
+                # this direct-entry fill just like a confirmation-based entry.
+                "entry_order_id":      order.get("order_id"),
+                "entry_client_order_id": order.get("client_order_id"),
+                "entry_executed_qty":  executed_qty,
                 "entry_fee_quote":     self._fee_in_quote(
                     order, symbol, executed_price,
                     getattr(self.config, "quote_currency", "USDT")

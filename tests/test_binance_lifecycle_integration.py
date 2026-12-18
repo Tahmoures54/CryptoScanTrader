@@ -129,3 +129,38 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
     assert report["positions"][0]["protective_oco"]["verified"] is True
     assert report["positions"][0]["balance_is_attributable_to_bot"] is False
     assert restored.recovery_required is True
+
+
+def test_direct_entry_persists_exchange_identity_for_restart_recovery(tmp_path):
+    """Direct entries retain order identity needed by read-only recovery."""
+    bot = _bot(tmp_path)
+    bot.config.stop_loss_percent = 2.0
+    bot.config.take_profit_percent = 5.0
+    bot.exchange.get_ticker.return_value = {"ask": 65000.0}
+    bot.exchange.get_balance.return_value = 1000.0
+    bot._submit_order_with_intent = Mock(return_value=({
+        "order_id": "testnet-direct-entry-007",
+        "client_order_id": "cs-direct-entry-007",
+        "status": "closed",
+        "executed_qty": 0.015,
+        "executed_price": 65000.0,
+        "fee": {"cost": 0.975, "currency": "USDT"},
+    }, "entry-intent"))
+    bot._cancel_unfilled_entry_remainder = Mock(side_effect=lambda symbol, order, key: order)
+    bot._fee_in_quote = Mock(return_value=0.975)
+    bot._install_exchange_protection = Mock()
+
+    with patch("trading.trader.calculate_position_size", return_value=0.015):
+        bot._open_position("BTC/USDT", "long", {})
+
+    position = bot.positions["BTC/USDT"]
+    assert position["entry_order_id"] == "testnet-direct-entry-007"
+    assert position["entry_client_order_id"] == "cs-direct-entry-007"
+    assert position["entry_executed_qty"] == 0.015
+
+    persisted = json.loads(bot.state_file.read_text(encoding="utf-8"))
+    restored = _bot(tmp_path)
+    restored._load_persistent_state()
+    assert restored.positions["BTC/USDT"]["entry_order_id"] == "testnet-direct-entry-007"
+    assert restored.positions["BTC/USDT"]["entry_client_order_id"] == "cs-direct-entry-007"
+    assert persisted["positions"]["BTC/USDT"]["entry_executed_qty"] == 0.015
