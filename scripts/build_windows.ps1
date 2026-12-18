@@ -33,6 +33,8 @@ $Exe = Join-Path $AppDir "CryptoScanTrader.exe"
 if (-not (Test-Path $Exe)) { throw "Expected executable was not created: $Exe" }
 
 # Exercise the frozen executable's version/config import path.
+& $Exe --self-check
+if ($LASTEXITCODE -ne 0) { throw "Frozen executable GUI/import self-check failed." }
 & $Exe --version
 if ($LASTEXITCODE -ne 0) { throw "Frozen executable version smoke test failed." }
 
@@ -41,8 +43,7 @@ Copy-Item (Join-Path $RepoRoot "README.md") $AppDir
 Copy-Item (Join-Path $RepoRoot "LICENSE") $AppDir
 Copy-Item (Join-Path $RepoRoot "CHANGELOG.md") $AppDir
 Copy-Item (Join-Path $RepoRoot "docs") (Join-Path $AppDir "docs") -Recurse
-Invoke-Python @("-m", "pip", "freeze")
-$Freeze = & $Python -m pip freeze
+$Freeze = & py -3.11 -m pip freeze
 if ($LASTEXITCODE -ne 0) { throw "Could not capture build dependency manifest." }
 $Freeze | Set-Content -Encoding UTF8 (Join-Path $AppDir "BUILD-DEPENDENCIES.txt")
 
