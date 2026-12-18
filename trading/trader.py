@@ -2012,6 +2012,9 @@ class TradingBot:
                 snapshot = status_reader(symbol, str(protection_id))
                 if not isinstance(snapshot, dict):
                     raise RuntimeError("OCO cancellation status query returned a malformed response.")
+                returned_list_id = str(snapshot.get("orderListId") or snapshot.get("order_list_id") or "")
+                if returned_list_id != str(protection_id):
+                    raise RuntimeError("OCO cancellation status returned a different order-list ID.")
                 list_status = str(
                     snapshot.get("listOrderStatus") or snapshot.get("listStatusType") or ""
                 ).upper()
@@ -2046,6 +2049,9 @@ class TradingBot:
                     child_ids.append(child_id)
                 if len(set(child_ids)) != 2:
                     raise RuntimeError("OCO cancellation child-order IDs are missing or duplicated.")
+                recorded_child_ids = pos.get("protection_child_order_ids")
+                if recorded_child_ids and set(map(str, recorded_child_ids)) != set(child_ids):
+                    raise RuntimeError("OCO cancellation child-order IDs do not match the recorded protection.")
                 pos["protection_status"] = "cancelled_for_manual_close"
                 pos["protection_cancel_confirmed_at"] = datetime.now().isoformat()
                 pos.pop("protection_order_list_id", None)
