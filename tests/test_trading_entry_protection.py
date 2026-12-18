@@ -44,6 +44,13 @@ def _bot(tmp_path, monkeypatch, fill_qty=1.0, status="closed", fill_price=101.0)
             "order_list_id": "oco-1",
             "status": "EXECUTING",
         }),
+        get_protective_oco_status=Mock(return_value={
+            "listOrderStatus": "EXECUTING",
+            "child_order_statuses": [
+                {"order_id": "oco-child-1", "symbol": "BTC/USDT", "status": "NEW", "executed_qty": 0.0},
+                {"order_id": "oco-child-2", "symbol": "BTC/USDT", "status": "NEW", "executed_qty": 0.0},
+            ],
+        }),
     )
     bot.positions = {}
     bot.pending_orders = {}
@@ -146,3 +153,34 @@ def test_binance_static_oco_keeps_local_stop_and_target_unchanged(tmp_path, monk
     assert position["break_even_active"] is False
     assert position["dynamic_stop_management"] == "disabled_static_exchange_oco"
     bot.exchange.place_protective_oco.assert_not_called()
+
+
+
+def test_oco_is_not_marked_active_without_two_verified_child_orders(tmp_path, monkeypatch):
+    bot = _bot(tmp_path, monkeypatch)
+    bot.exchange.get_protective_oco_status.return_value = {
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "oco-child-1", "symbol": "BTC/USDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
+    with patch("trading.trader.log_trade"):
+        bot._open_position("BTC/USDT", "long", {})
+
+    position = bot.positions["BTC/USDT"]
+    assert position["protection_status"] == "unknown"
+    assert bot.recovery_required is True
+    assert position.get("protection_order_list_id") is None
+
+
+def test_oco_partial_child_fill_is_not_marked_fully_protected(tmp_path, monkeypatch):
+    bot = _bot(tmp_path, monkeypatch)
+    bot.exchange.get_protective_oco_status.return_value["child_order_statuses"][0]["status"] = "PARTIALLY_FILLED"
+    bot.exchange.get_protective_oco_status.return_value["child_order_statuses"][0]["executed_qty"] = 0.2
+    with patch("trading.trader.log_trade"):
+        bot._open_position("BTC/USDT", "long", {})
+
+    position = bot.positions["BTC/USDT"]
+    assert position["protection_status"] == "unknown"
+    assert bot.recovery_required is True
+    assert position.get("protection_order_list_id") is None
