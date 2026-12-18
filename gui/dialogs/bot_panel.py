@@ -27,7 +27,7 @@ from tkinter import ttk
 from gui.dialogs.base_dialog import BaseDialog
 from gui.gui_helpers import LoadingOverlay, ToolTip, center_window, ConfirmDialog
 from gui.ui_theme import Theme, Styles
-from gui.safety_policy import live_trading_block_reason
+from gui_safety_policy import live_trading_block_reason
 from trading.bot_config import BotConfig, load_config, save_config
 
 if TYPE_CHECKING:
