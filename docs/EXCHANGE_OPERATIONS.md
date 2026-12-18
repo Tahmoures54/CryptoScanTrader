@@ -66,6 +66,45 @@ Before starting the bot:
 This GUI path is for Testnet validation only. It does not enable production
 trading and does not replace the full external lifecycle test plan below.
 
+
+## 3B. One-shot bounded order + OCO smoke test
+
+After the read-only REST and User Data Stream checks pass, an operator may
+choose to run the one-shot order smoke test against dedicated Spot Testnet
+credentials. This is an actual Testnet transaction, not a mock test.
+
+The script:
+
+- refuses any resolved API host other than `testnet.binance.vision`;
+- refuses Futures and caps the quote budget at **10 USDT** (default 5 USDT);
+- submits one limit/IOC buy, so the entry price is capped and any unfilled
+  remainder is canceled and checked;
+- derives the protective OCO quantity from the confirmed fill and currently
+  free base-asset balance;
+- submits one native OCO and verifies the list plus both child orders;
+- never retries an ambiguous entry or OCO submission.
+
+Windows PowerShell:
+
+```powershell
+python scripts/binance_spot_testnet_order_smoke.py --acknowledge-testnet-order
+```
+
+Optional arguments include `--symbol BTC/USDT`, `--quote-budget 5`,
+`--stop-loss-pct 2`, and `--take-profit-pct 3`. The hard quote-budget cap
+cannot be raised by command-line input.
+
+**This test intentionally leaves the small Testnet position open under its
+verified OCO.** It does not use production funds. Check the printed order and
+OCO IDs in the Binance Spot Testnet UI. Allow one protective child to trigger,
+or close the Testnet position manually after carefully canceling/reconciling
+the OCO. If the script reports an ambiguous submission or an unverified OCO,
+do not rerun it: inspect order history and open OCO lists first.
+
+The smoke test verifies one accepted entry and active protective list/children.
+It does not by itself validate stop/target triggering, partial-fill races,
+restart recovery, or production readiness.
+
 ## 4. Before any future end-to-end Testnet order test
 
 A separately approved, controlled Testnet test plan must cover at least:
