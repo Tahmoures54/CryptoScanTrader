@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import queue
 import threading
 import time
 import webbrowser
@@ -119,6 +120,9 @@ class CryptoScannerApp:
         self._refresh_lock = threading.Lock()
         self._refresh_in_progress: bool = False
         self._pending_refresh: bool = False
+        self._ui_callbacks = queue.Queue()
+        self._ui_dispatch_job: Optional[str] = None
+        self._ui_dispatch_stopped = False
 
         self.enable_advanced_var = tk.BooleanVar(value=False)
         self.enable_risk_var     = tk.BooleanVar(value=True)
@@ -166,6 +170,7 @@ class CryptoScannerApp:
         self.ui_factory.build_all()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_closing)
+        self._start_ui_dispatcher()
         self.root.after(100, self._post_init)
 
     def _setup_main_window(self):
@@ -188,6 +193,13 @@ class CryptoScannerApp:
             self.root.destroy()
 
     def _on_closing(self):
+        self._ui_dispatch_stopped = True
+        if self._ui_dispatch_job:
+            try:
+                self.root.after_cancel(self._ui_dispatch_job)
+            except Exception:
+                pass
+            self._ui_dispatch_job = None
         self.ticker_running = False
         for job in (self._ticker_job, self._timer_job, self._fade_job):
             if job:
@@ -347,6 +359,38 @@ class CryptoScannerApp:
         except Exception:
             return "composite" # Fallback to most powerful strategy
 
+    def _start_ui_dispatcher(self):
+        """Schedule the UI callback pump from the Tk main thread only."""
+        if not self._ui_dispatch_stopped and self._ui_dispatch_job is None:
+            self._ui_dispatch_job = self.root.after(40, self._drain_ui_callbacks)
+
+    def _post_to_ui(self, callback):
+        """Queue a callback without making any Tk call from a worker thread."""
+        if not self._ui_dispatch_stopped:
+            self._ui_callbacks.put(callback)
+
+    def _drain_ui_callbacks(self):
+        self._ui_dispatch_job = None
+        if self._ui_dispatch_stopped:
+            return
+        for _ in range(100):
+            try:
+                callback = self._ui_callbacks.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                callback()
+            except Exception:
+                logger.exception("Queued UI callback failed")
+        self._start_ui_dispatcher()
+
+    def _restore_refresh_controls(self):
+        """Restore Refresh after a failed/empty request; run on the Tk thread."""
+        self.refresh_button.config(state="normal")
+        if self._pending_refresh:
+            self._pending_refresh = False
+            self.root.after(100, self.refresh)
+
     def refresh(self):
         if self._refresh_in_progress:
             self._pending_refresh = True
@@ -370,6 +414,19 @@ class CryptoScannerApp:
             return
 
         self._apply_signal_quality()
+        # Snapshot every Tk-backed setting before the worker starts. Worker
+        # threads must never read StringVar/IntVar or Entry widgets.
+        try:
+            fetch_count = int(self.cnt_entry.get())
+        except (ValueError, AttributeError):
+            fetch_count = 250
+        refresh_options = {
+            "api_source": self.api_source_var.get(),
+            "fetch_count": fetch_count,
+            "enable_risk": bool(self.enable_risk_var.get()),
+            "enable_advanced": bool(self.enable_advanced_var.get()),
+            "adv_limit": int(self.adv_limit_var.get()),
+        }
 
         with self._refresh_lock:
             if self._refresh_in_progress:
@@ -380,20 +437,20 @@ class CryptoScannerApp:
 
         self._ui_status("Refreshing…")
         self.refresh_button.config(state="disabled")
-        threading.Thread(target=self._do_refresh, daemon=True, name="refresh-worker").start()
+        threading.Thread(target=self._do_refresh, args=(refresh_options,), daemon=True, name="refresh-worker").start()
 
-    def _do_refresh(self):
+    def _do_refresh(self, refresh_options: Optional[Dict[str, Any]] = None):
+        options = refresh_options or {}
         try:
-            api_source = self.api_source_var.get()
+            api_source = options.get("api_source", "Auto (Recommended)")
+            fetch_count = options.get("fetch_count", 250)
+            risk_enabled = options.get("enable_risk", True)
+            advanced_enabled = options.get("enable_advanced", False)
+            adv_limit = options.get("adv_limit", DEFAULT_ADV_LIMIT)
             strategy = self._get_active_strategy()
 
             if api_source in ("Binance", "Auto (Recommended)"):
                 self._ui_status("Fetching top coins & indicators via Binance…")
-                try:
-                    fetch_count = int(self.cnt_entry.get())
-                except (ValueError, AttributeError):
-                    fetch_count = 250
-
                 df = build_binance_dataframe(limit=fetch_count, max_workers=3)
                 source_info = df.attrs.get("data_sources", {}) if isinstance(df, pd.DataFrame) else {}
                 universe_source = source_info.get("universe", "Unknown")
@@ -416,7 +473,8 @@ class CryptoScannerApp:
                     )
                     if failed_sources:
                         detail += f" Failed sources: {', '.join(failed_sources)}."
-                    self.root.after(0, lambda msg=detail: messagebox.showwarning("Market Data Unavailable", msg))
+                    self._post_to_ui(lambda msg=detail: messagebox.showwarning("Market Data Unavailable", msg))
+                    self._post_to_ui(self._restore_refresh_controls)
                     return
 
                 # 🔴 FIX v6.0.6: Map 'close' to 'Price' so SignalTracker can evaluate open trades!
@@ -442,7 +500,7 @@ class CryptoScannerApp:
                     logger.error("Signal error on Binance data: %s", e)
                     df["Signal"] = "Neutral"
 
-                if self.enable_risk_var.get():
+                if risk_enabled:
                     try:
                         risk_result = assess_risk_batch(df)
                         if isinstance(risk_result, pd.DataFrame):
@@ -465,14 +523,14 @@ class CryptoScannerApp:
 
                 self._consume_refresh()
                 self.user_status = self._load_user_status()
-                self.root.after(0, lambda: self._finish_refresh(btc_price, {}, df))
+                self._post_to_ui(lambda: self._finish_refresh(btc_price, {}, df))
                 return
 
             # Original CoinGecko / CMC Path
             api_client = self.cmc_client if api_source == "CoinMarketCap" else self.cg_client
             if api_client is None:
-                self.root.after(0, lambda: messagebox.showerror("Error", "CoinMarketCap client is not available."))
-                self.root.after(0, lambda: self.refresh_button.config(state="normal"))
+                self._post_to_ui(lambda: messagebox.showerror("Error", "CoinMarketCap client is not available."))
+                self._post_to_ui(self._restore_refresh_controls)
                 with self._refresh_lock:
                     self._refresh_in_progress = False
                 return
@@ -484,7 +542,7 @@ class CryptoScannerApp:
                 return
 
             self._ui_status("Step 2/3: Fetching listings…")
-            limit = int(self.cnt_entry.get()) if self.cnt_entry.get().isdigit() else 250
+            limit = fetch_count
             coins = api_client.get_listings(limit=limit)
             if not coins or (isinstance(coins, dict) and coins.get("error") == "NO_INTERNET"):
                 self._handle_offline()
@@ -492,18 +550,18 @@ class CryptoScannerApp:
 
             df = self._parse_listings(api_source, coins)
             if df.empty:
-                self.root.after(0, lambda: self._finish_refresh(None, g_data, df))
+                self._post_to_ui(lambda: self._finish_refresh(None, g_data, df))
                 return
 
             btc_price = self._extract_btc_price(df)
 
-            if self.enable_advanced_var.get():
+            if advanced_enabled:
                 self._ui_status("Step 3/3: Calculating indicators…")
-                df = self._enrich_advanced(df, api_source, strategy)
+                df = self._enrich_advanced(df, api_source, strategy, adv_limit=adv_limit)
             else:
                 df = self._apply_basic_signals(df, strategy)
 
-            if self.enable_risk_var.get():
+            if risk_enabled:
                 try:
                     risk_result = assess_risk_batch(df)
                     if isinstance(risk_result, pd.DataFrame):
@@ -521,13 +579,12 @@ class CryptoScannerApp:
             self._save_offline(btc_price, g_data, df)
             self._consume_refresh()
             self.user_status = self._load_user_status()
-            self.root.after(0, lambda: self._finish_refresh(btc_price, g_data, df))
+            self._post_to_ui(lambda: self._finish_refresh(btc_price, g_data, df))
 
         except Exception as exc:
             logger.exception("Unexpected error in _do_refresh")
-            self.root.after(0, lambda: messagebox.showerror("Error", f"Unexpected error during refresh:\n{exc}"))
-            self.root.after(0, lambda: self.refresh_button.config(state="normal"))
-            self._pending_refresh = False
+            self._post_to_ui(lambda error=str(exc): messagebox.showerror("Error", f"Unexpected error during refresh:\n{error}"))
+            self._post_to_ui(self._restore_refresh_controls)
         finally:
             with self._refresh_lock:
                 self._refresh_in_progress = False
@@ -546,14 +603,14 @@ class CryptoScannerApp:
             df["Signal"] = "Neutral"
             return df
 
-    def _enrich_advanced(self, df: pd.DataFrame, api: str, strategy: str) -> pd.DataFrame:
+    def _enrich_advanced(self, df: pd.DataFrame, api: str, strategy: str, adv_limit: Optional[int] = None) -> pd.DataFrame:
         df_copy = df.copy()
-        adv_limit = self.adv_limit_var.get()
+        adv_limit = DEFAULT_ADV_LIMIT if adv_limit is None else max(1, int(adv_limit))
         adv_results = []
         for _, row in df_copy.head(adv_limit).iterrows():
             data = self._fetch_historical(row, api)
             if isinstance(data, dict) and data.get("error") == "NO_INTERNET":
-                self.root.after(0, lambda: self.refresh_button.config(state="normal"))
+                self._post_to_ui(self._restore_refresh_controls)
                 return df
             adv_results.append(data)
 
@@ -987,7 +1044,7 @@ class CryptoScannerApp:
         plt.show()
 
     def _ui_status(self, text: str):
-        self.root.after(0, lambda: self.status_label.config(text=text))
+        self._post_to_ui(lambda: self.status_label.config(text=text))
 
     def toggle_simple_mode(self):
         cols = self._COLS_SIMPLE if self.simple_mode_var.get() else self._COLS_FULL
@@ -1093,10 +1150,11 @@ class CryptoScannerApp:
             self.cnt_entry.insert(0, "250")
 
     def _handle_offline(self):
-        self.root.after(0, lambda: messagebox.showwarning("No Internet", "No internet connection. Loading cached data."))
+        self._post_to_ui(lambda: messagebox.showwarning("No Internet", "No internet connection. Loading cached data."))
         btc, g, df = self._load_offline()
-        if not df.empty: self.root.after(0, lambda: self._finish_refresh(btc, g, df))
-        self.root.after(0, lambda: self.refresh_button.config(state="normal"))
+        if not df.empty:
+            self._post_to_ui(lambda: self._finish_refresh(btc, g, df))
+        self._post_to_ui(self._restore_refresh_controls)
         with self._refresh_lock: self._refresh_in_progress = False
 
     def _load_offline(self) -> Tuple[Optional[float], dict, pd.DataFrame]:
