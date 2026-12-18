@@ -1420,6 +1420,38 @@ class BotSettingsWindow(BaseDialog):
             ttk.Entry(rf, textvariable=var, width=12).grid(row=i, column=1, sticky="w", padx=T.PAD_SM, pady=T.PAD_XS)
             self._risk_vars[key] = var
 
+        # Make the active sizing algorithm visible: risk_per_trade is ignored
+        # by fixed-notional sizing, which is the backward-compatible default.
+        next_row = len(self._RISK_FIELDS)
+        tk.Label(
+            rf, text="Position sizing mode:", font=T.font(size=T.FONT_SM),
+            bg=T.BG_APP, fg=T.TEXT_SECONDARY,
+        ).grid(row=next_row, column=0, sticky="w", pady=T.PAD_XS)
+        self._position_size_mode_var = tk.StringVar(
+            value=str(getattr(self.config, "position_size_mode", "fixed") or "fixed")
+        )
+        ttk.Combobox(
+            rf, textvariable=self._position_size_mode_var,
+            values=("fixed", "risk_percent"), state="readonly", width=12,
+        ).grid(row=next_row, column=1, sticky="w", padx=T.PAD_SM, pady=T.PAD_XS)
+
+        tk.Label(
+            rf, text="Fixed position amount (quote):", font=T.font(size=T.FONT_SM),
+            bg=T.BG_APP, fg=T.TEXT_SECONDARY,
+        ).grid(row=next_row + 1, column=0, sticky="w", pady=T.PAD_XS)
+        self._fixed_position_quote_var = tk.DoubleVar(
+            value=float(getattr(self.config, "fixed_position_quote", 50.0))
+        )
+        ttk.Entry(
+            rf, textvariable=self._fixed_position_quote_var, width=12,
+        ).grid(row=next_row + 1, column=1, sticky="w", padx=T.PAD_SM, pady=T.PAD_XS)
+        tk.Label(
+            rf,
+            text="Fixed mode uses the amount above. Risk % mode sizes the position from the configured stop distance.",
+            font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
+            wraplength=430, justify="left",
+        ).grid(row=next_row + 2, column=0, columnspan=2, sticky="w", pady=(T.PAD_XS, 0))
+
     def _build_style_section(self) -> None:
         sf = tk.LabelFrame(
             self.body, text="📈  Trading Style",
@@ -1516,6 +1548,15 @@ class BotSettingsWindow(BaseDialog):
         self.config.api_key    = self._api_key_var.get().strip()
         self.config.api_secret = self._api_secret_var.get().strip()
         self.config.testnet    = self._testnet_var.get()
+        self.config.position_size_mode = self._position_size_mode_var.get().strip().lower()
+        self.config.fixed_position_quote = float(self._fixed_position_quote_var.get())
+
+        if self.config.position_size_mode not in {"fixed", "risk_percent"}:
+            messagebox.showerror("Validation Error", "Choose a supported position sizing mode.", parent=self)
+            return
+        if self.config.fixed_position_quote <= 0:
+            messagebox.showerror("Validation Error", "Fixed position amount must be greater than zero.", parent=self)
+            return
 
         for key, var in self._risk_vars.items():
             raw = var.get()
