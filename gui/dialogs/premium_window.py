@@ -139,7 +139,7 @@ class PremiumWindow(BaseDialog):
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(T.PAD_MD, 2))
         tk.Label(
             content,
-            text="Pay with USDT on TRON (TRC20). The application checks the public blockchain explorer and stores activation locally. This low-cost approach is not tamper-proof.",
+            text="Premium plans are shown for reference only. Checkout is disabled in this release. Do not send USDT.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_SECONDARY,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_SM))
@@ -162,7 +162,7 @@ class PremiumWindow(BaseDialog):
 
         tk.Label(
             content,
-            text="Important: replay protection applies only to this installation. Reinstallation or local modification can bypass it. Keep your transaction receipt.",
+            text="Payment activation is unavailable in this release. Do not transfer funds or submit a transaction hash.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=620, justify="left",
         ).pack(anchor="w", padx=_px(T.PAD_LG), pady=_pad(0, T.PAD_MD))
