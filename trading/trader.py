@@ -729,15 +729,13 @@ class TradingBot:
             raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
         self.binance_user_stream_state["connected"] = True
         self.binance_user_stream_state["last_error"] = None
-        # A clean reconnect is sufficient only when there was no tracked
-        # exposure or pending intent during the gap. Otherwise REST recovery
-        # remains mandatory and is never cleared by the socket callback.
-        if (
-            not self.positions
-            and not self.pending_orders
-            and not self.recovery_required
-        ):
-            self.binance_user_stream_state["needs_rest_reconciliation"] = False
+        # A socket reconnect proves transport authentication only. It cannot
+        # establish what happened in the account while events were missed:
+        # manual orders, external fills, and balance changes may be unknown.
+        # Preserve every disconnect gap and require the separate recovery
+        # workflow even when local positions and intents are currently empty.
+        if self.binance_user_stream_state.get("needs_rest_reconciliation"):
+            self.recovery_required = True
         self._persist_state()
 
     def mark_binance_user_stream_disconnected(self, reason: str = "connection_lost") -> None:
