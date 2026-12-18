@@ -305,7 +305,7 @@ class CryptoScannerApp:
                 return
 
     def _show_refresh_blocked(self):
-        messagebox.showwarning("Limit Reached", "Daily free refresh limit reached.\nPlease upgrade to Premium to continue.")
+        messagebox.showwarning("Account Status Unavailable", "The local account status could not be verified. Please restart the app or restore your account status before scanning.")
         self.open_premium_window()
 
     def _is_paid_plan_active(self, status: Optional[dict] = None) -> bool:
@@ -1133,7 +1133,7 @@ class CryptoScannerApp:
             text, color = f"Premium {name} ({left}d)", self.theme.PRIMARY
         else:
             cnt = st.get("refresh_count", 0)
-            text, color = f"Free ({cnt}/{DAILY_FREE_REFRESH_LIMIT})", self.theme.TEXT_GRAY
+            text, color = "Free · Unlimited scans", self.theme.TEXT_GRAY
         try: self.plan_label.config(text=text, fg=color)
         except Exception: pass
 
