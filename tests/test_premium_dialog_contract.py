@@ -72,3 +72,11 @@ def test_premium_checkout_is_disabled_consistently_in_all_user_entry_points():
     assert "Payments are disabled. Do not transfer funds." in source
     assert "self._build_steps_section(content)" in source
     assert 'state="normal" if PREMIUM_CHECKOUT_ENABLED else "disabled"' in source
+
+
+def test_disabled_premium_dialog_does_not_solicit_payment_or_receipt():
+    source = _premium_source()
+    assert "Pay with USDT on TRON" not in source
+    assert "Keep your transaction receipt" not in source
+    assert "Premium plans are shown for reference only. Checkout is disabled in this release. Do not send USDT." in source
+    assert "Payment activation is unavailable in this release. Do not transfer funds or submit a transaction hash." in source
