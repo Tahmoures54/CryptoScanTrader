@@ -1,6 +1,6 @@
 import pytest
 
-from gui.safety_policy import LIVE_TRADING_DISABLED_MESSAGE, live_trading_block_reason
+from gui_safety_policy import LIVE_TRADING_DISABLED_MESSAGE, live_trading_block_reason
 
 
 @pytest.mark.parametrize("exchange", ["simulator", " Simulator ", "SIMULATOR"])
