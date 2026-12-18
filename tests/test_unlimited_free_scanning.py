@@ -16,7 +16,8 @@ def _free_status(**overrides):
         "bot_trial_start": None,
         "refresh_count": 0,
         "last_refresh_date": today,
-        "used_tx_hashes": [],\n        "last_system_time": 0,
+        "used_tx_hashes": [],
+        "last_system_time": 0,
     }
     status.update(overrides)
     return status
