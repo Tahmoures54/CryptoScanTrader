@@ -19,7 +19,7 @@ Environment Overrides (useful for testing / CI):
     CRYPTOSCANNER_CMC_KEY   - CoinMarketCap API key
     CRYPTOSCANNER_CG_KEY    - CoinGecko API key
 
-Version: 6.0.1
+Version: 6.0.2
     - Increased REQUEST_TIMEOUT to 30s, MAX_RETRIES to 5, RETRY_DELAY to 2s
     - Added 'Extreme' risk level to RISK_LEVELS
 """
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Version
 # ══════════════════════════════════════════════════════════════
 
-APP_VERSION: str = "6.0.1"
+APP_VERSION: str = "6.0.2"
 APP_NAME:    str = "CryptoScanner"
 
 # ══════════════════════════════════════════════════════════════
@@ -210,7 +210,7 @@ API_KEYS: Dict[str, str] = _load_api_keys()
 # HTTP / API Request Settings
 # ══════════════════════════════════════════════════════════════
 
-# v6.0.1: increased for more reliable data fetching
+# v6.0.2: increased for more reliable data fetching
 MAX_RETRIES:     int   = 5
 REQUEST_TIMEOUT: float = 30.0
 RETRY_DELAY:     float = 2.0
@@ -230,7 +230,7 @@ REFRESH_INTERVAL_MS: int = CACHE_EXPIRY_MIN * 60 * 1000
 
 DEFAULT_ADV_LIMIT: int = 50
 
-# v6.0.1: added 'Extreme' risk level
+# v6.0.2: added 'Extreme' risk level
 RISK_LEVELS: Dict[str, str] = {
     "Low":     "#d4edda",
     "Medium":  "#fff3cd",

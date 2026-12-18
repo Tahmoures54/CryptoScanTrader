@@ -74,3 +74,10 @@ Use isolated Testnet funds and a bounded test plan. Do not improvise tests again
 ## 6. What remains unverified
 
 Until the complete controlled Testnet lifecycle above has been run and reviewed, the following must remain marked unverified: external OCO lifecycle, partial-fill handling under real exchange event ordering, cancel/reprotect races, disconnect/restart recovery against the live Testnet API, and end-to-end realized-PnL reconciliation.
+
+
+## 7. Static OCO stop management
+
+Binance Spot Testnet OCO child orders retain the stop and take-profit prices submitted when the OCO is created. Until a verified exchange-side cancel/replace lifecycle exists, the desktop bot deliberately disables local break-even and trailing-stop mutations while a confirmed Binance OCO is active. Local stop/target values therefore remain aligned with the submitted exchange orders. Simulator positions retain local dynamic stop behavior.
+
+This is a documented limitation, not a claim that dynamic stops are updated at Binance. Do not treat configured break-even or trailing percentages as active dynamic protection on Binance. Any future implementation must prove cancel/replace race handling, partial-fill coverage, disconnect/restart recovery, and residual-exposure protection on Testnet before enabling dynamic OCO updates.
