@@ -1117,6 +1117,53 @@ def test_stream_disconnect_recovery_requirement_survives_restart(tmp_path):
     assert restored.recovery_required is True
 
 
+def test_recovery_report_is_incomplete_while_stream_gap_remains_unresolved(tmp_path):
+    bot, _ = _oco_recovery_report_for_child_states(tmp_path, [
+        {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        {"order_id": "2", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+    ])
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "needs_rest_reconciliation": True,
+        "orders": {},
+        "order_lists": {},
+    }
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is False
+    assert report["automatic_clear"] is False
+    assert any("user-stream gap remains unresolved" in error for error in report["errors"])
+    assert bot.recovery_required is True
+
+
+def test_protective_fill_does_not_clear_recovery_lock_during_stream_gap(tmp_path, monkeypatch):
+    bot = _stateful_bot(tmp_path)
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.01,
+            "entry_price": 100.0,
+            "entry_fee_quote": 0.5,
+            "side": "long",
+            "trade_id": "trade-1",
+        }
+    }
+    bot.pending_orders = {}
+    bot.recovery_required = True
+    bot.binance_user_stream_state = {"needs_rest_reconciliation": True}
+    bot.trade_log_file = str(Path(tmp_path) / "trades.json")
+    bot._fee_in_quote = lambda *args, **kwargs: 0.5
+    monkeypatch.setattr("trading.trader.log_trade", lambda *args, **kwargs: None)
+
+    bot._finalize_exchange_protective_fill(
+        "BTC/USDT", bot.positions["BTC/USDT"], 0.01, 110.0, exchange_fee={}
+    )
+
+    assert "BTC/USDT" not in bot.positions
+    assert bot.recovery_required is True
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
 def test_recovery_flags_stream_rest_order_state_disagreement(tmp_path):
     bot, _ = _oco_recovery_report_for_child_states(tmp_path, [
         {"order_id": "1", "symbol": "BTCUSDT", "status": "NEW"},
