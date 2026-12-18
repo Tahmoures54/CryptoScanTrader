@@ -30,7 +30,7 @@ from tkinter import messagebox, ttk
 from core.config import (
     APP_VERSION, CATEGORIES, SIGNAL_OPTIONS, DEFAULT_ADV_LIMIT,
     API_KEY_FILE, CONFIG_FILE, CACHE_FILE, CACHE_EXPIRY_MIN,
-    TRIAL_DAYS, DAILY_FREE_REFRESH_LIMIT, REFRESH_INTERVAL_MS,
+    TRIAL_DAYS, REFRESH_INTERVAL_MS,
 )
 from core.encryption import get_device_id
 from core import user_status
