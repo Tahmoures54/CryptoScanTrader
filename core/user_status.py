@@ -169,7 +169,7 @@ def _normalize(
     else:
         s.setdefault("bot_trial_start", None)
 
-    s.setdefault("refresh_count", DAILY_FREE_REFRESH_LIMIT)
+    # Legacy field retained for old encrypted status files; it no longer gates scanning.\n    s.setdefault("refresh_count", 0)
     s.setdefault("last_refresh_date", today_str)
     s.setdefault("used_tx_hashes", [])
     # Reading status must not mutate the persisted clock on every UI refresh.
@@ -408,44 +408,20 @@ def can_refresh(
     device_id: Optional[str] = None,
     status: Optional[Dict[str, Any]] = None,
 ) -> bool:
+    """Market scanning is available on every plan; only invalid local status fails closed."""
     st = status if status is not None else load_user_status(device_id)
-    return (
-        bool(st.get("trial_active"))
-        or is_premium_active(status=st)
-        or st.get("refresh_count", 0) > 0
-    )
+    return not bool(st.get("status_integrity_error"))
+
 
 def consume_refresh(device_id: Optional[str] = None) -> bool:
+    """Backward-compatible no-op: free scans no longer consume daily credits.
+
+    Keep this function for older GUI call sites and integrations. A corrupt or
+    unverifiable local status still fails closed, but no scan counter is read,
+    decremented, or persisted.
     """
-    FIX — عملیات Read-Modify-Write اتمیک زیر Lock.
-    قبلاً load و save جداگانه بودند و Race Condition داشتند.
-    """
-    did = device_id or get_device_id()
-    with _STATUS_LOCK, _cross_process_status_lock():
-        try:
-            st = _read_raw(did)
-        except StatusIntegrityError:
-            logger.error("Refresh denied because user status failed integrity validation.")
-            return False
-        if st and st.get("device_id") != did:
-            logger.error("Refresh denied because user status belongs to another device.")
-            return False
-        st = _normalize(st, did)
-
-        if st.get("trial_active") or is_premium_active(status=st):
-            return True
-
-        if st.get("refresh_count", 0) > 0:
-            st["refresh_count"] -= 1
-            st["last_system_time"] = time.time()
-            try:
-                _write_raw(st, did)
-            except Exception:
-                logger.error("Refresh denied because updated credit could not be persisted.")
-                return False
-            return True
-
-        return False
+    st = load_user_status(device_id)
+    return not bool(st.get("status_integrity_error"))
 
 def get_status_summary(
     device_id: Optional[str] = None,
