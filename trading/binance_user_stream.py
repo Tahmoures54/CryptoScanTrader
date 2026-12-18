@@ -14,7 +14,20 @@ from typing import Any, Dict, Optional, Tuple
 
 
 TERMINAL_ORDER_STATES = {"FILLED", "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH", "REJECTED"}
+
 TERMINAL_LIST_STATES = {"ALL_DONE"}
+_LIST_STATUS_RANK = {"EXEC_STARTED": 0, "EXECUTING": 1, "ALL_DONE": 2}
+
+
+def _order_status_regresses(previous: str, current: str) -> bool:
+    """Reject clear non-terminal execution-status regressions at equal fill."""
+    previous = str(previous or "").upper()
+    current = str(current or "").upper()
+    return (
+        previous == "PARTIALLY_FILLED" and current in {"NEW", "PENDING_NEW"}
+    ) or (
+        previous == "NEW" and current == "PENDING_NEW"
+    )
 
 
 def new_user_stream_state() -> Dict[str, Any]:
@@ -128,6 +141,11 @@ def ingest_user_stream_event(
         elif previous.get("status") in TERMINAL_ORDER_STATES and status != previous.get("status"):
             conflict = True
             merged_status = "CONFLICT"
+        elif (
+            cumulative == previous_fill
+            and _order_status_regresses(str(previous.get("status") or ""), status)
+        ):
+            stale = True
         elif stale:
             merged_status = str(previous.get("status") or status)
         if stale and not conflict:
@@ -135,6 +153,9 @@ def ingest_user_stream_event(
                 "accepted": False, "stale": True, "event_type": event_type,
                 "order_key": key, "reason": "out_of_order_event",
             }
+
+        if conflict:
+            merged_status = "CONFLICT"
 
         list_id = event.get("g")
         try:
@@ -192,15 +213,26 @@ def ingest_user_stream_event(
                 "accepted": False, "stale": True, "event_type": event_type,
                 "order_list_key": key, "reason": "out_of_order_event",
             }
+        status = str(event.get("L") or "UNKNOWN").upper()
+        previous_status = str(previous.get("status") or "").upper()
+        if (
+            previous_status not in TERMINAL_LIST_STATES
+            and _LIST_STATUS_RANK.get(previous_status, -1)
+            > _LIST_STATUS_RANK.get(status, -1)
+        ):
+            return state, {
+                "accepted": False, "stale": True, "event_type": event_type,
+                "order_list_key": key, "reason": "order_list_status_regression",
+            }
         children = event.get("O") if isinstance(event.get("O"), list) else []
         child_ids = []
         for child in children:
             if isinstance(child, dict) and child.get("i") is not None:
                 child_ids.append(str(child["i"]))
-        status = str(event.get("L") or "UNKNOWN").upper()
         conflict = bool(previous.get("conflict"))
         if previous.get("status") in TERMINAL_LIST_STATES and status != previous.get("status"):
             conflict = True
+        if conflict:
             status = "CONFLICT"
         state["order_lists"][key] = {
             "symbol": symbol,
