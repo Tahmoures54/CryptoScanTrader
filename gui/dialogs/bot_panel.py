@@ -176,6 +176,10 @@ class TradingBotPanel:
         self._log_lock   = threading.Lock()
         self._log_queue: List[Tuple[str, str]] = []
         self._recent_trades: Dict[str, float] = {}
+        self._quote_lock = threading.Lock()
+        self._quote_refresh_in_progress = False
+        self._quote_cache: Dict[str, float] = {}
+        self._quote_cache_updated_at = 0.0
 
         self._apply_styles()
         self._build_ui()
@@ -574,6 +578,7 @@ class TradingBotPanel:
             return
         self._update_status()
         self._update_open_trades()
+        self._refresh_open_trade_quotes()
         self._update_history()
         self._flush_log_queue()
 
@@ -777,21 +782,67 @@ class TradingBotPanel:
             except Exception:
                 pass
 
+    def _refresh_open_trade_quotes(self) -> None:
+        """Fetch open-position quotes off the Tk thread, with one worker at a time."""
+        if not self.bot or not self._dlg_alive():
+            return
+        with self._quote_lock:
+            if self._quote_refresh_in_progress:
+                return
+            self._quote_refresh_in_progress = True
+
+        try:
+            positions = self.bot.get_status().get("positions", {})
+            symbols = tuple(str(symbol) for symbol in positions)
+        except Exception:
+            with self._quote_lock:
+                self._quote_refresh_in_progress = False
+            logger.exception("Could not snapshot positions for quote refresh")
+            return
+
+        if not symbols:
+            with self._quote_lock:
+                self._quote_cache = {}
+                self._quote_cache_updated_at = time.monotonic()
+                self._quote_refresh_in_progress = False
+            return
+
+        def worker() -> None:
+            quotes: Dict[str, float] = {}
+            try:
+                for symbol in symbols:
+                    try:
+                        ticker = self.bot.exchange.get_ticker(symbol)
+                        price = float(ticker.get("last") or ticker.get("close") or 0)
+                        if price > 0:
+                            quotes[symbol] = price
+                    except Exception as exc:
+                        logger.debug("Quote refresh failed for %s: %s", symbol, exc)
+            finally:
+                with self._quote_lock:
+                    self._quote_cache.update(quotes)
+                    self._quote_cache_updated_at = time.monotonic()
+                    self._quote_refresh_in_progress = False
+                try:
+                    self.app._post_to_ui(self._update_open_trades)
+                except Exception:
+                    logger.debug("Could not queue open-trade quote render", exc_info=True)
+
+        threading.Thread(target=worker, daemon=True, name="open-trade-quotes").start()
+
     def _update_open_trades(self) -> None:
-        if not self.bot:
+        """Render cached prices only; this method performs no exchange I/O."""
+        if not self.bot or not self._dlg_alive():
             return
         try:
             positions = self.bot.get_status().get("positions", {})
+            with self._quote_lock:
+                quotes = dict(self._quote_cache)
             self._open_tree.delete(*self._open_tree.get_children())
             for symbol, pos in positions.items():
                 entry = float(pos.get("entry_price", 0))
-                side  = pos.get("side", "long")
-                try:
-                    ticker = self.bot.exchange.get_ticker(symbol)
-                    cur_price = float(ticker.get("last") or ticker.get("close") or entry)
-                except Exception:
-                    cur_price = entry
-
+                side = str(pos.get("side", "long")).lower()
+                cur_price = quotes.get(str(symbol), entry)
                 pnl_pct = (
                     (cur_price - entry) / entry * 100
                     if side == "long" and entry > 0
@@ -804,10 +855,10 @@ class TradingBotPanel:
                     f"{pnl_pct:+.2f}%",
                     f"{pos.get('stop_loss', 0):.4f}",
                     f"{pos.get('take_profit', 0):.4f}",
-                    pos.get("entry_time", "—")[:16],
+                    str(pos.get("entry_time", "—"))[:16],
                 ))
         except Exception:
-            pass
+            logger.exception("Could not render open trades")
 
     def _update_history(self) -> None:
         if not self.bot:
