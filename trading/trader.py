@@ -546,8 +546,8 @@ class TradingBot:
     def _validate_open_order_limit(self) -> None:
         """Fail closed when exchange and locally pending orders reach the configured cap."""
         maximum = int(getattr(getattr(self, "config", None), "max_open_orders", 3))
-        if maximum < 1:
-            raise RuntimeError("Maximum open-order limit is invalid; entry refused.")
+        if maximum < 2:
+            raise RuntimeError("Maximum open-order limit must allow both protective OCO child orders; entry refused.")
         if not self.exchange or not callable(getattr(self.exchange, "get_open_orders", None)):
             raise RuntimeError("Open orders cannot be inspected; entry refused.")
         remote_orders = self.exchange.get_open_orders()
