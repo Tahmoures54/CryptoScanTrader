@@ -17,6 +17,20 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - A complete external Binance Spot Testnet order/OCO/restart lifecycle and
   independent clean-machine verification are still required before publication.
 
+### Changed (unreleased, 2026-12-19)
+- Exchange API key and secret can be supplied through `CRYPTOSCAN_EXCHANGE_API_KEY`
+  and `CRYPTOSCAN_EXCHANGE_API_SECRET`. These override the config file and are never
+  written to disk.
+- Test runs now store application data in a temporary directory instead of the
+  operator's real application-data folder (`tests/conftest.py`).
+- Added `docs/OPERATOR_RUNBOOK.md` and `docs/KNOWN_LIMITATIONS.md`.
+- A credential that had been committed to the repository history was revoked and
+  replaced. The `secrets/` path was removed from all branches and tags on
+  2026-12-19 with a force push. Commit hashes from before that date no longer exist
+  on the branches. Existing clones should be re-cloned or reset to `origin`.
+  GitHub's cache for old pull-request refs is still pending purge.
+- The application version remains 6.1.0. Publication is a separate decision.
+
 
 ## 6.0.1 — Release-hygiene pass
 
