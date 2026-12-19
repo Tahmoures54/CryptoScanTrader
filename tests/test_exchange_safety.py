@@ -583,3 +583,48 @@ def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
         client.cancel_order("BTC/USDT", "order-123")
 
     exchange.cancel_order.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_market_order_submission_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        amount_to_precision=Mock(return_value="0.01"),
+        createMarketBuyOrderRequiresPrice=False,
+        create_order=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.place_order(
+            symbol="BTC/USDT", side="buy", order_type="market",
+            quantity=0.01, clientOrderId="cs-http-error-test",
+        )
+
+    exchange.create_order.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_order_cancellation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(cancel_order=Mock(side_effect=error))
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="outcome.*unknown.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-http-error")
+
+    exchange.cancel_order.assert_called_once()
