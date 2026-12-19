@@ -996,8 +996,9 @@ class TradingBot:
         self.binance_user_stream_state = mark_user_stream_disconnected(
             self.binance_user_stream_state, reason
         )
-        if self.positions or self.pending_orders:
-            self.recovery_required = True
+        # Any authenticated stream gap can hide manual activity or fills,
+        # even when this process currently tracks no positions or intents.
+        self.recovery_required = True
         self._persist_state()
 
     def handle_binance_user_stream_event(self, payload: Dict[str, Any]) -> Dict[str, Any]:
