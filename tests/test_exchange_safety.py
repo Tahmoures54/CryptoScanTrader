@@ -628,3 +628,60 @@ def test_order_cancellation_is_not_retried_after_http_error(error):
         client.cancel_order("BTC/USDT", "order-http-error")
 
     exchange.cancel_order.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_binance_oco_creation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        amount_to_precision=Mock(return_value="0.010"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        fetch_ticker=Mock(return_value={"last": 65000}),
+        request=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.place_protective_oco("BTC/USDT", 0.01, 62000, 70000)
+
+    exchange.request.assert_called_once()
+    assert exchange.request.call_args.args[:3] == (
+        "orderList/oco", "private", "POST"
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_binance_oco_cancellation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.cancel_protective_oco("BTC/USDT", "123")
+
+    exchange.request.assert_called_once()
+    assert exchange.request.call_args.args[:3] == (
+        "orderList", "private", "DELETE"
+    )
