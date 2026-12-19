@@ -124,6 +124,7 @@ def test_recovery_requires_connected_stream_and_clean_rest_snapshot_then_explici
     bot = _bot(tmp_path)
     bot.recovery_required = True
     bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["connected_at"] = "2026-12-19T08:00:00"
     bot.binance_user_stream_state["needs_rest_reconciliation"] = True
     bot.exchange = SimpleNamespace(
         get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
@@ -158,6 +159,7 @@ def test_recovery_ack_refuses_journal_changes_after_rest_snapshot(tmp_path):
     bot = _bot(tmp_path)
     bot.recovery_required = True
     bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["connected_at"] = "2026-12-19T08:00:00"
     bot.binance_user_stream_state["needs_rest_reconciliation"] = True
     bot.exchange = SimpleNamespace(
         get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
@@ -185,6 +187,7 @@ def test_restart_after_acknowledged_journal_still_requires_fresh_stream_reconcil
     bot = _bot(tmp_path)
     bot.recovery_required = True
     bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["connected_at"] = "2026-12-19T08:00:00"
     bot.binance_user_stream_state["needs_rest_reconciliation"] = True
     bot.exchange = SimpleNamespace(
         get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
