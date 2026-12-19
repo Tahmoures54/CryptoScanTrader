@@ -164,7 +164,7 @@ On a separate clean Windows 10/11 x64 machine or clean VM:
 6. Start with a fresh profile and confirm the configuration directory and state
    files are created under the expected per-user application-data location.
 7. Test migration from a copy of an older config. Confirm legacy values remain
-   intact and new quote limits receive safe defaults. Never use a real API key
+   intact and new quote/exposure/open-order limits receive safe defaults. Never use a real API key
    in this test.
 8. Verify logs do not reveal API keys, API secrets, signatures, or full
    credential-bearing request URLs.
