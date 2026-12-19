@@ -55,6 +55,11 @@ from .utils import (
 logger = logging.getLogger("TradingBot")
 
 
+def _safe_error_summary(exc: Exception) -> str:
+    """Return a non-sensitive error label; never persist raw exchange exceptions."""
+    return type(exc).__name__
+
+
 # ══════════════════════════════════════════════════════════════════════
 # Singleton Registry
 # ══════════════════════════════════════════════════════════════════════
@@ -86,7 +91,7 @@ class _BotRegistry:
                     if cls._instance.running:
                         cls._instance.stop()
                 except Exception as e:
-                    logger.error("BotRegistry.release: %s", e)
+                    logger.error("BotRegistry.release failed (%s); details redacted.", _safe_error_summary(e))
                 cls._instance = None
 
 
@@ -275,7 +280,7 @@ class TradingBot:
             return True
         except (OSError, TypeError, ValueError) as exc:
             self.recovery_required = True
-            logger.critical("Could not persist trading state safely: %s", exc)
+            logger.critical("Could not persist trading state safely (%s).", _safe_error_summary(exc))
             return False
 
     def _load_persistent_state(self) -> None:
@@ -290,7 +295,7 @@ class TradingBot:
             journal_integrity_failed = True
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
             self.binance_user_stream_state["last_error"] = (
-                "durable_event_journal_integrity_failure: " + str(exc)[:200]
+                "durable_event_journal_integrity_failure: " + _safe_error_summary(exc)
             )
             logger.critical(
                 "Binance user-stream journal failed integrity verification; "
@@ -691,7 +696,7 @@ class TradingBot:
             )
         except Exception as exc:
             self.pending_orders[intent_key]["status"] = "submission_unknown"
-            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            self.pending_orders[intent_key]["error"] = _safe_error_summary(exc)
             self.recovery_required = True
             self._persist_state()
             raise
@@ -751,7 +756,7 @@ class TradingBot:
         except Exception as exc:
             self.recovery_required = True
             pending["status"] = "cancel_or_final_status_unknown"
-            pending["error"] = str(exc)[:500]
+            pending["error"] = _safe_error_summary(exc)
             self._persist_state()
             logger.critical(
                 "Could not confirm cancellation/final fill for entry %s (%s); "
@@ -939,7 +944,7 @@ class TradingBot:
             self.current_balance  = self.starting_balance
             logger.info("Starting balance: %.2f %s", self.starting_balance, quote)
         except Exception as e:
-            logger.warning("Could not fetch initial balance: %s", e)
+            logger.warning("Could not fetch initial balance (%s); details redacted.", _safe_error_summary(e))
 
     # ──────────────────────────────────────────────────────────────────
     # Lifecycle
@@ -1121,7 +1126,7 @@ class TradingBot:
             self.recovery_required = True
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
             self.binance_user_stream_state["last_error"] = (
-                "durable_event_journal_failure: " + str(exc)[:200]
+                "durable_event_journal_failure: " + _safe_error_summary(exc)
             )
             self._persist_state()
             raise RuntimeError(
@@ -1224,12 +1229,12 @@ class TradingBot:
                 balances = self.exchange.get_balances()
                 balance_snapshot = {"free": balances, "used": {}, "total": balances}
         except Exception as exc:
-            errors.append(f"Balance query failed: {str(exc)[:200]}")
+            errors.append(f"Balance query failed ({_safe_error_summary(exc)}).")
 
         try:
             open_orders = self.exchange.get_open_orders()
         except Exception as exc:
-            errors.append(f"Open-order query failed: {str(exc)[:200]}")
+            errors.append(f"Open-order query failed ({_safe_error_summary(exc)}).")
 
         symbols = sorted(
             {
@@ -1244,7 +1249,7 @@ class TradingBot:
                 history.extend(self.exchange.get_order_history(symbol, limit=100))
             except Exception as exc:
                 errors.append(
-                    f"Order history query failed for {symbol}: {str(exc)[:200]}"
+                    f"Order history query failed for {symbol} ({_safe_error_summary(exc)})." 
                 )
 
         protective_lists: List[Dict[str, Any]] = []
@@ -1266,7 +1271,7 @@ class TradingBot:
                     protective_lists = production_reader()
             except Exception as exc:
                 protective_lists_available = False
-                errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
+                errors.append(f"Open protective OCO query failed ({_safe_error_summary(exc)}).")
 
         # Cross-check the exchange's complete open OCO list against the
         # protective list IDs recorded for tracked positions. A per-ID status
@@ -1347,7 +1352,7 @@ class TradingBot:
                         matches.append(status_order)
                 except Exception as exc:
                     errors.append(
-                        f"Order-status query failed for {item.get('symbol')}: {str(exc)[:200]}"
+                        f"Order-status query failed for {item.get('symbol')} ({_safe_error_summary(exc)})." 
                     )
 
             if len(matches) == 1:
@@ -1602,9 +1607,9 @@ class TradingBot:
                                 )
                         except Exception as exc:
                             protection_report["status"] = "query_failed"
-                            protection_report["error"] = str(exc)[:200]
+                            protection_report["error"] = _safe_error_summary(exc)
                             errors.append(
-                                f"Protective OCO status query failed for {symbol}: {str(exc)[:200]}"
+                                f"Protective OCO status query failed for {symbol} ({_safe_error_summary(exc)})." 
                             )
             entry_order_id = str(position.get("entry_order_id") or "")
             entry_client_order_id = str(position.get("entry_client_order_id") or "")
@@ -1886,7 +1891,7 @@ class TradingBot:
         except JournalIntegrityError as exc:
             journal_latest_seq = -1
             journal_latest_hash = ""
-            errors.append(f"User-stream journal integrity check failed: {str(exc)[:200]}")
+            errors.append(f"User-stream journal integrity check failed ({_safe_error_summary(exc)}).")
 
         report = {
             "checked_at": datetime.now().isoformat(),
@@ -2093,7 +2098,7 @@ class TradingBot:
         try:
             self._run_loop()
         except Exception as e:
-            logger.exception("💥 Fatal error in bot thread: %s", e)
+            logger.critical("Fatal error in bot thread (%s); details redacted.", _safe_error_summary(e))
         finally:
             with self.lock:
                 self.running = False
@@ -2130,7 +2135,7 @@ class TradingBot:
                 self._update_performance()
 
             except Exception as e:
-                logger.error("Error in bot loop: %s", e)
+                logger.error("Error in bot loop (%s); details redacted.", _safe_error_summary(e))
 
             interval = max(1, getattr(self.config, "check_interval_seconds", 60))
             for _ in range(interval):
@@ -2245,7 +2250,7 @@ class TradingBot:
                 return True
             return bool(getattr(self, "emergency_stop", False))
         except Exception as exc:
-            logger.critical("Daily risk check failed closed: %s", exc)
+            logger.critical("Daily risk check failed closed (%s); details redacted.", _safe_error_summary(exc))
             self.emergency_stop_trading("daily_equity_unavailable")
             return True
 
@@ -2366,7 +2371,7 @@ class TradingBot:
                     self._close_position(symbol, reason="take_profit")
 
             except Exception as e:
-                logger.error("Error checking position %s: %s", symbol, e)
+                logger.error("Error checking position %s (%s); details redacted.", symbol, _safe_error_summary(e))
 
     @staticmethod
     def _fee_in_quote(order: Dict[str, Any], symbol: str, price: float, quote_currency: str) -> Optional[float]:
@@ -2558,7 +2563,7 @@ class TradingBot:
             except Exception as exc:
                 self.recovery_required = True
                 pos["protection_status"] = "cancel_unknown"
-                pos["protection_error"] = str(exc)[:300]
+                pos["protection_error"] = _safe_error_summary(exc)
                 self._persist_state()
                 logger.critical(
                     "OCO cancellation for %s is uncertain or a child may have executed; refusing a second sell order.",
@@ -2576,7 +2581,7 @@ class TradingBot:
             # the residual remains protected.
             self.recovery_required = True
             pos["protection_status"] = "close_submission_unknown"
-            pos["close_submission_error"] = str(e)[:300]
+            pos["close_submission_error"] = _safe_error_summary(e)
             self._persist_state()
             logger.critical(
                 "Close submission for %s is uncertain after OCO cancellation; "
@@ -2792,7 +2797,7 @@ class TradingBot:
             self._require_bot_access()
         except (PermissionError, RuntimeError) as exc:
             # Keep confirmations queued until access can be verified again.
-            logger.warning("Pending entries paused: %s", exc)
+            logger.warning("Pending entries paused (%s); details redacted.", _safe_error_summary(exc))
             return
         now = datetime.now()
         for order_id, order in list(self.pending_orders.items()):
@@ -2967,7 +2972,7 @@ class TradingBot:
                 order["symbol"], self.positions[order["symbol"]]
             )
         except Exception as exc:
-            logger.critical("Position %s remains under recovery lock: %s", order["symbol"], exc)
+            logger.critical("Position %s remains under recovery lock (%s); details redacted.", order["symbol"], _safe_error_summary(exc))
 
         log_trade(
             {
@@ -3194,7 +3199,7 @@ class TradingBot:
                     self._entries_this_cycle += 1
 
             except Exception as e:
-                logger.error("Error scanning %s: %s", raw_symbol, e)
+                logger.error("Error scanning %s (%s); details redacted.", raw_symbol, _safe_error_summary(e))
 
     # ──────────────────────────────────────────────────────────────────
     # Open Position
@@ -3224,7 +3229,7 @@ class TradingBot:
                 )
                 return
         except Exception as e:
-            logger.error("Failed to get ticker for %s: %s", symbol, e)
+            logger.error("Failed to get ticker for %s (%s); details redacted.", symbol, _safe_error_summary(e))
             return
 
         try:
@@ -3255,7 +3260,7 @@ class TradingBot:
                 symbol, "buy", qty, "entry"
             )
         except Exception as e:
-            logger.error("Order placement failed for %s: %s", symbol, e)
+            logger.error("Order placement failed for %s (%s); details redacted.", symbol, _safe_error_summary(e))
             return
 
         order = self._cancel_unfilled_entry_remainder(symbol, order, intent_key)
@@ -3323,7 +3328,7 @@ class TradingBot:
         try:
             self._install_exchange_protection(symbol, self.positions[symbol])
         except Exception as exc:
-            logger.critical("Position %s remains under recovery lock: %s", symbol, exc)
+            logger.critical("Position %s remains under recovery lock (%s); details redacted.", symbol, _safe_error_summary(exc))
 
         log_trade(
             {
