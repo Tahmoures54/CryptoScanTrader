@@ -542,3 +542,31 @@ def test_production_oco_mutations_do_not_retry_ambiguous_responses():
     with pytest.raises(TimeoutError):
         client.place_production_protective_oco("BTC/USDT", 0.01, 62000, 70000)
     exchange.request.assert_called_once()
+
+
+def test_binance_spot_rejects_quantity_not_aligned_to_step_size():
+    exchange = SimpleNamespace(
+        amount_to_precision=Mock(return_value="0.0105"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        market=Mock(return_value={
+            "id": "BTCUSDT",
+            "limits": {"amount": {"min": 0.001, "max": 10}, "cost": {"min": 5}},
+            "info": {"filters": [{
+                "filterType": "LOT_SIZE",
+                "minQty": "0.001",
+                "maxQty": "10",
+                "stepSize": "0.001",
+            }]},
+        }),
+        fetch_ticker=Mock(return_value={"ask": 1000, "last": 1000}),
+        create_order=Mock(return_value={"id": "order-step", "status": "open", "filled": 0}),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(ValueError, match="not a multiple of Binance step size"):
+        client.place_order("BTC/USDT", "buy", "market", 0.0105)
+
+    exchange.create_order.assert_not_called()
