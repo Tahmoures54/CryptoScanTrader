@@ -69,6 +69,8 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
     first = _bot(tmp_path)
     first.config.max_order_quote = 2000.0
     first.config.max_total_exposure_quote = 2000.0
+    first.binance_user_stream_state["connected"] = True
+    first.binance_user_stream_state["connected_at"] = "2026-12-19T08:00:00"
     first.exchange = exchange
     order = {
         "symbol": "BTC/USDT",
