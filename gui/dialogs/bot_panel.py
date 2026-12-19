@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
 import threading
 import time
 from datetime import datetime
@@ -1682,10 +1683,10 @@ class BotSettingsWindow(BaseDialog):
         if self.config.fixed_position_quote <= 0:
             messagebox.showerror("Validation Error", "Fixed position amount must be greater than zero.", parent=self)
             return
-        if self._risk_vars["max_order_quote"].get() <= 0:
+        if not math.isfinite(self._risk_vars["max_order_quote"].get()) or self._risk_vars["max_order_quote"].get() <= 0:
             messagebox.showerror("Validation Error", "Maximum order quote amount must be greater than zero.", parent=self)
             return
-        if self._risk_vars["max_total_exposure_quote"].get() <= 0:
+        if not math.isfinite(self._risk_vars["max_total_exposure_quote"].get()) or self._risk_vars["max_total_exposure_quote"].get() <= 0:
             messagebox.showerror("Validation Error", "Maximum total quote exposure must be greater than zero.", parent=self)
             return
 
