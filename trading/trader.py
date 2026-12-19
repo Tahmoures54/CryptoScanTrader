@@ -442,15 +442,13 @@ class TradingBot:
             if not is_valid_number(requested_qty) or requested_qty <= 0:
                 raise ValueError("Entry quantity must be positive and finite.")
             ticker = self.exchange.get_ticker(symbol)
-            price = next(
-                (
-                    float(value) for value in (
-                        ticker.get("ask"), ticker.get("last"), ticker.get("close")
-                    )
-                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
-                ),
-                None,
-            )
+            entry_prices = [
+                float(value) for value in (
+                    ticker.get("ask"), ticker.get("last"), ticker.get("close")
+                )
+                if value not in (None, "") and is_valid_number(value) and float(value) > 0
+            ]
+            price = max(entry_prices) if entry_prices else None
             if price is None:
                 raise ValueError("A valid ask/last price is required for entry risk checks.")
             requested_quote = requested_qty * price
@@ -474,16 +472,14 @@ class TradingBot:
                 if not is_valid_number(held_qty) or held_qty <= 0:
                     raise ValueError(f"Tracked exposure for {held_symbol} cannot be valued safely.")
                 held_ticker = self.exchange.get_ticker(held_symbol)
-                held_price = next(
-                    (
-                        float(value) for value in (
-                            held_ticker.get("bid"), held_ticker.get("last"),
-                            held_ticker.get("close"),
-                        )
-                        if value not in (None, "") and is_valid_number(value) and float(value) > 0
-                    ),
-                    None,
-                )
+                held_prices = [
+                    float(value) for value in (
+                        held_ticker.get("bid"), held_ticker.get("last"),
+                        held_ticker.get("close"),
+                    )
+                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                ]
+                held_price = max(held_prices) if held_prices else None
                 if held_price is None:
                     raise ValueError(f"Current market value for tracked position {held_symbol} is unavailable.")
                 exposure += held_qty * held_price
@@ -495,16 +491,14 @@ class TradingBot:
                 if not is_valid_number(pending_qty) or pending_qty <= 0 or not pending_symbol:
                     raise ValueError("Pending entry exposure cannot be valued safely.")
                 pending_ticker = self.exchange.get_ticker(pending_symbol)
-                pending_price = next(
-                    (
-                        float(value) for value in (
-                            pending_ticker.get("ask"), pending_ticker.get("last"),
-                            pending_ticker.get("close"),
-                        )
-                        if value not in (None, "") and is_valid_number(value) and float(value) > 0
-                    ),
-                    None,
-                )
+                pending_prices = [
+                    float(value) for value in (
+                        pending_ticker.get("ask"), pending_ticker.get("last"),
+                        pending_ticker.get("close"),
+                    )
+                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                ]
+                pending_price = max(pending_prices) if pending_prices else None
                 if pending_price is None:
                     raise ValueError("Pending entry market price is unavailable.")
                 pending_quote = pending_qty * pending_price
