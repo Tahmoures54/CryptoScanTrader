@@ -42,6 +42,7 @@ from .binance_user_stream import (
     new_user_stream_state,
 )
 from .binance_user_stream_transport import BinanceSpotTestnetUserStream
+from .binance_spot_production_user_stream import BinanceSpotProductionUserStream
 from .utils import (
     calculate_position_size,
     calculate_stop_loss,
@@ -502,7 +503,7 @@ class TradingBot:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if (
                     str(getattr(self.config, "exchange", "")).lower() == "binance"
-                    and bool(getattr(self.config, "testnet", False))
+                    and not bool(getattr(self.config, "futures", False))
                     and (
                         not bool(
                             getattr(self, "binance_user_stream_state", {}).get("connected", False)
@@ -828,15 +829,17 @@ class TradingBot:
             self._require_bot_access()
             self._stop_event.clear()
             self.running = True
-            if (
-                str(getattr(self.config, "exchange", "")).lower() == "binance"
-                and bool(getattr(self.config, "testnet", False))
-            ):
+            if str(getattr(self.config, "exchange", "")).lower() == "binance":
                 if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
                     self.running = False
-                    raise RuntimeError("Binance Spot Testnet user stream requires API credentials.")
+                    raise RuntimeError("Binance Spot user stream requires API credentials.")
                 if self._binance_user_stream_client is None:
-                    self._binance_user_stream_client = BinanceSpotTestnetUserStream(
+                    stream_class = (
+                        BinanceSpotTestnetUserStream
+                        if bool(getattr(self.config, "testnet", False))
+                        else BinanceSpotProductionUserStream
+                    )
+                    self._binance_user_stream_client = stream_class(
                         api_key=self.config.api_key,
                         api_secret=self.config.api_secret,
                         on_event=self.handle_binance_user_stream_event,
@@ -918,10 +921,11 @@ class TradingBot:
 
     def mark_binance_user_stream_connected(self) -> None:
         """Record a transport's successful authenticated subscription callback."""
-        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
-            getattr(self.config, "testnet", False)
+        if (
+            str(getattr(self.config, "exchange", "")).lower() != "binance"
+            or bool(getattr(self.config, "futures", False))
         ):
-            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+            raise RuntimeError("User Data Stream integration supports Binance Spot only.")
         self.binance_user_stream_state["connected"] = True
         self.binance_user_stream_state["last_error"] = None
         # A socket reconnect proves transport authentication only. It cannot
@@ -944,10 +948,11 @@ class TradingBot:
 
     def handle_binance_user_stream_event(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Accept a decoded stream event as evidence, never as a position mutation."""
-        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
-            getattr(self.config, "testnet", False)
+        if (
+            str(getattr(self.config, "exchange", "")).lower() != "binance"
+            or bool(getattr(self.config, "futures", False))
         ):
-            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+            raise RuntimeError("User Data Stream integration supports Binance Spot only.")
         # Persist the raw decoded event before it can affect the in-memory reducer.
         # If durable append fails, lock recovery and do not process the event.
         try:
