@@ -546,8 +546,8 @@ class TradingBot:
     def _validate_open_order_limit(self) -> None:
         """Fail closed when exchange and locally pending orders reach the configured cap."""
         maximum = int(getattr(getattr(self, "config", None), "max_open_orders", 3))
-        if maximum < 1:
-            raise RuntimeError("Maximum open-order limit is invalid; entry refused.")
+        if maximum < 2:
+            raise RuntimeError("Maximum open-order limit must allow both protective OCO child orders; entry refused.")
         if not self.exchange or not callable(getattr(self.exchange, "get_open_orders", None)):
             raise RuntimeError("Open orders cannot be inspected; entry refused.")
         remote_orders = self.exchange.get_open_orders()
@@ -588,10 +588,16 @@ class TradingBot:
             unresolved_local += 1
 
         observed = len(remote_orders) + unresolved_local
-        if observed >= maximum:
+        # A new Binance Spot position requires two native OCO child orders.
+        # Reserve both slots before entry so the cap cannot be exceeded by the
+        # protection that must be installed immediately after a confirmed fill.
+        required_protection_orders = 2
+        projected = observed + required_protection_orders
+        if projected > maximum:
             raise RuntimeError(
                 f"Maximum open-order limit reached ({maximum}); "
-                f"{observed} exchange or unresolved local orders are already active."
+                f"{observed} exchange or unresolved local orders plus "
+                f"{required_protection_orders} required OCO child orders would exceed the cap."
             )
 
     def _submit_order_with_intent_serialized(

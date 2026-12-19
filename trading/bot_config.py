@@ -542,7 +542,7 @@ def validate_config(config: BotConfig) -> List[str]:
 
     integer_limits = {
         "max_open_positions": (1, 20),
-        "max_open_orders": (1, 20),
+        "max_open_orders": (2, 20),
         "kline_limit": (50, 1000),
         "check_interval_seconds": (5, 3600),
         "entry_cooldown_seconds": (0, 86400),

@@ -122,3 +122,39 @@ def test_open_order_cap_fails_closed_when_exchange_snapshot_is_unavailable():
     import pytest
     with pytest.raises(RuntimeError, match="response is invalid"):
         bot._validate_open_order_limit()
+
+
+def test_open_order_cap_reserves_two_slots_for_new_protective_oco():
+    from trading.trader import TradingBot
+    import pytest
+
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(max_open_orders=3)
+    bot.exchange = SimpleNamespace(get_open_orders=lambda: [
+        {"order_id": "existing-1"},
+        {"order_id": "existing-2"},
+    ])
+    bot.pending_orders = {}
+
+    with pytest.raises(RuntimeError, match="required OCO child orders would exceed the cap"):
+        bot._validate_open_order_limit()
+
+
+def test_open_order_cap_allows_exact_capacity_for_new_protective_oco():
+    from trading.trader import TradingBot
+
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(max_open_orders=3)
+    bot.exchange = SimpleNamespace(get_open_orders=lambda: [
+        {"order_id": "existing-1"},
+    ])
+    bot.pending_orders = {}
+
+    bot._validate_open_order_limit()
+
+
+def test_open_order_cap_below_two_is_invalid_for_native_oco():
+    config = BotConfig()
+    config.max_open_orders = 1
+
+    assert any("max_open_orders" in error for error in validate_config(config))
