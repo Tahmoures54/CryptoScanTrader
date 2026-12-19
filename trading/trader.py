@@ -1063,6 +1063,9 @@ class TradingBot:
             (order_list_id and order_list_id in tracked_list_ids)
             or event_order_id in pending_order_ids
             or event_client_id in pending_client_ids
+            or event_type in {
+                "outboundAccountPosition", "balanceUpdate", "externalLockUpdate"
+            }
             or (
                 event_type == "listStatus"
                 and any(
