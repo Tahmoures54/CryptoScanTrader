@@ -126,6 +126,7 @@ def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
 def test_partial_entry_fill_blocks_new_trading_until_reconciled(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance.return_value = 1000.0
     bot.exchange.place_order.return_value = {
         "order_id": "entry-partial",
@@ -215,6 +216,7 @@ def test_recovery_inspection_matches_client_order_id_without_unlocking(tmp_path)
     }
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balances.return_value = {"BTC": 0.2, "USDT": 100.0}
     bot.exchange.get_open_orders.return_value = [{
         "order_id": "exchange-1",
@@ -251,6 +253,7 @@ def test_recovery_inspection_attributes_tracked_position_to_entry_order_history(
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.15, "USDT": 100.0},
         "used": {},
@@ -295,6 +298,7 @@ def test_recovery_inspection_flags_entry_fill_quantity_mismatch(tmp_path):
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.15}, "used": {}, "total": {"BTC": 0.15},
     }
@@ -335,6 +339,7 @@ def test_recovery_inspection_requires_exchange_entry_quantity(tmp_path):
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.15}, "used": {}, "total": {"BTC": 0.15},
     }
@@ -368,6 +373,7 @@ def test_recovery_inspection_fails_closed_when_history_unavailable(tmp_path):
     bot.positions = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balances.return_value = {"USDT": 100.0}
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.side_effect = RuntimeError("history unavailable")
@@ -387,6 +393,7 @@ def test_recovery_report_does_not_infer_position_ownership_from_balance(tmp_path
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.1},
         "used": {},
@@ -439,6 +446,7 @@ def test_binance_entry_requires_confirmed_and_persisted_oco_protection(tmp_path)
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_protective_oco.return_value = {
         "order_list_id": "98765",
         "client_order_id": "cs-oco-test",
@@ -471,6 +479,7 @@ def test_binance_entry_blocks_trading_when_oco_submission_is_ambiguous(tmp_path)
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_protective_oco.side_effect = TimeoutError("response lost")
     position = {
         "quantity": 0.02,
@@ -493,6 +502,7 @@ def test_binance_manual_close_cancels_oco_before_market_sell(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -538,6 +548,7 @@ def test_binance_manual_close_refuses_second_sell_if_oco_child_filled(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -571,6 +582,7 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.side_effect = TimeoutError("cancel response lost")
     bot.positions = {
         "BTC/USDT": {
@@ -594,6 +606,7 @@ def test_binance_manual_close_halts_if_oco_cancel_is_ambiguous(tmp_path):
 def test_daily_equity_includes_tracked_spot_holdings(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance.return_value = 900.0
     bot.exchange.get_ticker.return_value = {"last": 100.0}
     bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
@@ -612,6 +625,7 @@ def test_daily_equity_includes_tracked_spot_holdings(tmp_path):
 def test_daily_loss_limit_persists_emergency_stop(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance.return_value = 700.0
     bot.exchange.get_ticker.return_value = {"last": 100.0}
     bot.positions = {"BTC/USDT": {"quantity": 1.0, "entry_price": 100.0}}
@@ -637,6 +651,7 @@ def test_emergency_stop_blocks_entries_but_allows_exit_orders(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(max_open_positions=3)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_order.return_value = {
         "order_id": "exit-1",
         "status": "closed",
@@ -658,6 +673,7 @@ def test_order_boundary_enforces_maximum_positions(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(max_open_positions=1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
 
     bot.positions = {"BTC/USDT": {"quantity": 0.1, "side": "long"}}
     with pytest.raises(RuntimeError, match="Maximum open-position limit"):
@@ -670,6 +686,7 @@ def test_binance_partial_close_reinstalls_oco_for_residual_position(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -739,6 +756,7 @@ def test_binance_partial_close_nonterminal_order_does_not_reinstall_oco(tmp_path
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -782,6 +800,7 @@ def test_emergency_stop_does_not_block_real_position_exit_path(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -833,6 +852,7 @@ def test_recovery_report_verifies_recorded_oco_and_free_locked_total_balances(tm
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT", exchange="binance")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.005, "USDT": 100.0},
         "used": {"BTC": 0.015, "USDT": 0.0},
@@ -870,6 +890,7 @@ def test_close_timeout_after_oco_cancel_marks_position_unprotected(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -917,6 +938,7 @@ def test_restart_recovery_does_not_treat_inactive_oco_as_protected(tmp_path):
     restored.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
     restored._load_persistent_state()
     restored.exchange = Mock()
+    restored.exchange.get_open_orders.return_value = []
     restored.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.0, "USDT": 100.0},
         "used": {},
@@ -965,6 +987,7 @@ def test_binance_entry_does_not_mark_inactive_oco_as_protected(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_protective_oco.return_value = {
         "order_list_id": "98765",
         "client_order_id": "cs-oco-test",
@@ -992,6 +1015,7 @@ def test_full_quantity_close_with_nonterminal_status_keeps_position_and_pnl(tmp_
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -1032,6 +1056,7 @@ def test_terminal_canceled_partial_close_reprotects_confirmed_residual(tmp_path)
     bot = _stateful_bot(tmp_path)
     bot.config = SimpleNamespace(exchange="binance", trading_fee_pct=0.1)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.cancel_protective_oco.return_value = {"order_list_id": "98765"}
     bot.exchange.get_protective_oco_status.return_value = {
         "orderListId": "98765",
@@ -1101,6 +1126,7 @@ def test_recovery_reports_untracked_open_protective_oco_without_canceling_it(tmp
     bot.pending_orders = {}
     bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.return_value = []
@@ -1141,6 +1167,7 @@ def test_recovery_requires_recorded_oco_to_exist_in_open_list_snapshot(tmp_path)
     bot.pending_orders = {}
     bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.return_value = []
@@ -1174,6 +1201,7 @@ def test_recovery_rejects_protective_oco_symbol_mismatch(tmp_path):
     bot.pending_orders = {}
     bot.config = SimpleNamespace(exchange="binance", quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {"free": {}, "used": {}, "total": {}}
     bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_order_history.return_value = []
@@ -1216,6 +1244,7 @@ def _oco_recovery_report_for_child_states(tmp_path, child_states):
     bot.pending_orders = {}
     bot.config = SimpleNamespace(quote_currency="USDT", exchange="binance")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance_snapshot.return_value = {
         "free": {"BTC": 0.0, "USDT": 100.0},
         "used": {"BTC": 0.02, "USDT": 0.0},
@@ -1478,6 +1507,7 @@ def test_bot_start_requires_current_entitlement(monkeypatch):
 def test_entry_order_is_blocked_before_exchange_submission_without_entitlement(tmp_path, monkeypatch):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     monkeypatch.setattr("core.user_status.has_bot_access", lambda: False)
     with pytest.raises(PermissionError, match="Bot access is not active"):
         bot._submit_order_with_intent("BTC/USDT", "buy", 0.01, "entry")
@@ -1488,6 +1518,7 @@ def test_entry_order_is_blocked_before_exchange_submission_without_entitlement(t
 def test_entitlement_lookup_failure_fails_closed_for_entry(tmp_path, monkeypatch):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
 
     def unavailable():
         raise OSError("status store unavailable")
@@ -1502,6 +1533,7 @@ def test_entitlement_lookup_failure_fails_closed_for_entry(tmp_path, monkeypatch
 def test_close_order_remains_available_after_entitlement_expiry(tmp_path, monkeypatch):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_order.return_value = {
         "order_id": "exit-1", "status": "closed",
         "executed_qty": 0.01, "executed_price": 100.0,
@@ -1621,6 +1653,7 @@ def test_recovery_inspection_reports_untracked_open_exchange_orders_without_canc
     bot.positions = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balances.return_value = {"USDT": 100.0}
     bot.exchange.get_open_orders.return_value = [{
         "order_id": "manual-order-9",
@@ -1656,6 +1689,7 @@ def test_recovery_inspection_flags_symbol_mismatch_for_tracked_open_order(tmp_pa
     bot.positions = {}
     bot.config = SimpleNamespace(quote_currency="USDT")
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balances.return_value = {"USDT": 100.0}
     bot.exchange.get_open_orders.return_value = [{
         "order_id": "exchange-order-1",
