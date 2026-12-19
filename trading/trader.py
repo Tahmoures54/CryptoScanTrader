@@ -870,6 +870,8 @@ class TradingBot:
     def start_recovery_monitor(self) -> bool:
         """Start only the authenticated Binance Spot stream while recovery remains locked."""
         with self.lock:
+            if not self.recovery_required:
+                raise RuntimeError("Recovery monitor can only start while an exchange recovery lock is active.")
             if str(getattr(self.config, "exchange", "")).lower() != "binance":
                 raise RuntimeError("Recovery stream monitoring is available for Binance Spot only.")
             if bool(getattr(self.config, "futures", False)):
