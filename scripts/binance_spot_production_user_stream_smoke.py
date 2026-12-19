@@ -12,7 +12,6 @@ import sys
 import threading
 import time
 from typing import Any, Dict
-from urllib.parse import urlparse
 
 from trading.binance_spot_production_user_stream import (
     BinanceSpotProductionUserStream,
@@ -87,9 +86,11 @@ def main() -> int:
 
     def on_connected() -> None:
         connected.set()
+        disconnected.clear()
         print("PASS: authenticated Production user stream subscription acknowledged.", flush=True)
 
     def on_disconnected(reason: str) -> None:
+        connected.clear()
         disconnect_reasons.append(str(reason)[:100])
         disconnected.set()
         print(f"NOTICE: user stream disconnected ({str(reason)[:100]}).", flush=True)
@@ -129,11 +130,10 @@ def main() -> int:
         deadline = time.monotonic() + args.duration_seconds
         while time.monotonic() < deadline:
             if disconnected.is_set():
-                # Reconnect may restore transport, but the disconnect remains
-                # visible and this smoke test does not claim gap reconciliation.
-                time.sleep(0.25)
-                if not stream.connected:
-                    raise RuntimeError("User stream disconnected during the observation window.")
+                # Allow the transport's bounded reconnect loop to recover. A
+                # reconnect does not reconcile the event gap or authorize trading.
+                if not connected.wait(timeout=45):
+                    raise RuntimeError("User stream did not reconnect within 45 seconds.")
                 disconnected.clear()
             time.sleep(0.25)
 
