@@ -350,3 +350,36 @@ def test_binance_entry_quote_risk_uses_highest_available_market_reference(tmp_pa
     else:
         raise AssertionError("Entry cap used a lower reference price and accepted excess notional")
     bot.exchange.get_balance.assert_not_called()
+
+
+def test_first_binance_startup_requires_account_baseline_before_auto_start(tmp_path, monkeypatch):
+    from trading import trader as trader_module
+
+    monkeypatch.setenv("CRYPTOSCANNER_APPDATA", str(tmp_path))
+    config = SimpleNamespace(
+        exchange="binance",
+        testnet=True,
+        futures=False,
+        api_key="test-key",
+        api_secret="test-secret",
+        trading_pairs=[],
+        enable_learning=False,
+        trade_log_file=str(Path(tmp_path) / "trades.json"),
+    )
+    observed = {}
+
+    def inspect(self):
+        observed["recovery_required_during_inspection"] = self.recovery_required
+        self.recovery_report = {"complete": False, "errors": ["baseline not yet verified"]}
+
+    bot = object.__new__(TradingBot)
+    with patch.object(trader_module, "validate_config", return_value=[]), \
+         patch.object(trader_module, "load_trade_history", return_value=[]), \
+         patch.object(TradingBot, "_init_exchange", lambda self: setattr(self, "exchange", Mock())), \
+         patch.object(TradingBot, "inspect_recovery", inspect), \
+         patch.object(TradingBot, "start") as start:
+        bot._initialize(config=config, auto_start=True)
+
+    assert bot.recovery_required is True
+    assert observed["recovery_required_during_inspection"] is True
+    start.assert_not_called()
