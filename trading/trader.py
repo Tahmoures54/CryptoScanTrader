@@ -2124,9 +2124,20 @@ class TradingBot:
             with self.lock:
                 if self.recovery_required:
                     raise RuntimeError("Cannot reset emergency stop while exchange recovery is required.")
+                previous_stop = bool(getattr(self, "emergency_stop", False))
+                previous_reason = str(getattr(self, "emergency_stop_reason", ""))
                 self.emergency_stop = False
                 self.emergency_stop_reason = ""
-                self._persist_state()
+                if not self._persist_state():
+                    # Never show an unlocked state in memory when the cleared
+                    # state could not be durably committed. Keep entries locked.
+                    self.emergency_stop = previous_stop or True
+                    self.emergency_stop_reason = previous_reason or "reset_persistence_failed"
+                    self.recovery_required = True
+                    raise RuntimeError(
+                        "Emergency-stop reset could not be persisted. The stop remains active "
+                        "and exchange recovery is required."
+                    )
 
     def _check_daily_drawdown(self) -> bool:
         if getattr(self, "emergency_stop", False):
