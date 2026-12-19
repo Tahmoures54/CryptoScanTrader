@@ -1023,13 +1023,33 @@ class CCXTClient(ExchangeBase):
         return raw
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict[str, Any]:
+        """Request one cancellation; ambiguous outcomes must be reconciled, never retried."""
+        if self.exchange_id == "binance" and not bool(
+            getattr(self, "_sandbox_enabled", False)
+        ):
+            raise RuntimeError(
+                "Direct Binance Production order cancellation is disabled; "
+                "use the guarded Testnet workflow."
+            )
         formatted = self.resolve_symbol(symbol)
         params = self._ensure_recv_window({})
         try:
-            raw = self._call(self.exchange.cancel_order, order_id, formatted, params)
-        except Exception:
-            raw = self._call(self.exchange.cancel_order, order_id, formatted)
-        return {"order_id": order_id, "status": "canceled", "raw": raw}
+            # Cancellation is a state-changing operation. A timeout or HTTP
+            # 429/5xx can occur after acceptance; never retry or change the
+            # request signature after an ambiguous response.
+            raw = self.exchange.cancel_order(order_id, formatted, params)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Cancellation outcome for order {order_id} is unknown; "
+                "reconcile exchange order status before taking further action."
+            ) from exc
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                f"Cancellation response for order {order_id} is ambiguous; "
+                "reconcile exchange order status before taking further action."
+            )
+        status = str(raw.get("status") or "unknown").strip().lower()
+        return {"order_id": order_id, "status": status, "raw": raw}
 
     def get_open_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         params = self._ensure_recv_window({})
