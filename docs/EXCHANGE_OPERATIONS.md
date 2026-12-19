@@ -2,14 +2,15 @@
 
 ## Scope and current verification boundary
 
-The repository includes Binance Spot Testnet-specific safety checks and a signed WebSocket User Data Stream smoke test. These scripts are intentionally read-only.
+The repository includes Binance Spot Testnet safety checks and separate read-only Binance Spot Production account/user-stream diagnostics. These diagnostics never submit, cancel, or modify orders.
 
 - `scripts/binance_spot_testnet_preflight.py` verifies that the resolved API host is exactly `testnet.binance.vision` and performs authenticated read operations.
 - `scripts/binance_spot_testnet_stream_smoke.py` connects to the dedicated Spot Testnet WebSocket API and verifies the signed User Data Stream subscription acknowledgement.
-- Neither script submits, cancels, or modifies an order.
+- `scripts/binance_spot_production_readonly_preflight.py` verifies the official Spot Production REST host, account read access, Spot trading permission, and disabled withdrawals.
+- `scripts/binance_spot_production_user_stream_smoke.py` performs the same read-only account checks and verifies a signed Production User Data Stream subscription for a bounded observation window.
 - Automated CI uses mocks. A successful CI run or read-only smoke test does not verify order placement, OCO execution, partial fills, cancel/reprotect behavior, or restart recovery on the external exchange.
 
-**Do not use production credentials. Real-money execution remains blocked.**
+**Production order execution remains blocked.** Production diagnostics are optional, read-only connectivity checks only.
 
 ## 1. Prepare dedicated Testnet credentials
 
@@ -42,6 +43,42 @@ python scripts/binance_spot_testnet_stream_smoke.py --acknowledge-testnet
 
 A successful result confirms connection and signed subscription acknowledgement only. It does not prove that account events will be received during a trade or that the trading engine can safely reconcile an order lifecycle.
 
+
+## 3.1 Optional: verify the Production account and private event stream (read-only)
+
+Only run this after you deliberately create a Binance API key with Spot trading
+permission enabled and withdrawals disabled. Restrict the key by IP where
+possible. Do not paste the key into chat, GitHub, source files, screenshots, or
+logs. Set it only in the local PowerShell session:
+
+```powershell
+$env:CRYPTOSCAN_BINANCE_PRODUCTION_API_KEY = "YOUR_PRODUCTION_KEY"
+$env:CRYPTOSCAN_BINANCE_PRODUCTION_API_SECRET = "YOUR_PRODUCTION_SECRET"
+```
+
+Run the REST-only permission check:
+
+```powershell
+python scripts/binance_spot_production_readonly_preflight.py --acknowledge-production-read-only
+```
+
+Then verify the signed Production User Data Stream subscription for 60 seconds:
+
+```powershell
+python scripts/binance_spot_production_user_stream_smoke.py --acknowledge-production-user-stream --duration-seconds 60
+```
+
+The duration can be set from 10 to 3600 seconds. The command prints only
+sanitized event summaries; it does not print balances, order prices, quantities,
+API keys, or signatures. It performs no trading action. An idle account may
+produce zero events; a successful subscription acknowledgement still verifies
+the authenticated stream handshake.
+
+A disconnect followed by reconnect is **not** proof that missed account events
+were recovered. The smoke test is a connectivity diagnostic only. It does not
+unlock the bot's Production mode and must not be interpreted as approval to
+trade real funds. Stop the bot and inspect the exchange manually if account
+state is uncertain.
 
 ## 3A. Run the existing bot in Binance Spot Testnet
 
