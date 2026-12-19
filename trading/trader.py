@@ -263,7 +263,27 @@ class TradingBot:
             return False
 
     def _load_persistent_state(self) -> None:
+        # The journal is evidence, not replay authority. Any prior stream record
+        # means startup must reconcile with Binance before new entries are allowed.
+        journal_requires_reconciliation = False
+        try:
+            journal_events = self.binance_user_stream_journal.read_verified()
+            journal_requires_reconciliation = bool(journal_events)
+        except JournalIntegrityError as exc:
+            journal_requires_reconciliation = True
+            self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.binance_user_stream_state["last_error"] = (
+                "durable_event_journal_integrity_failure: " + str(exc)[:200]
+            )
+            logger.critical(
+                "Binance user-stream journal failed integrity verification; "
+                "trading remains blocked: %s", exc,
+            )
+
         if not self.state_file.exists():
+            if journal_requires_reconciliation:
+                self.recovery_required = True
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
             return
         try:
             with self.state_file.open("r", encoding="utf-8") as handle:
@@ -306,7 +326,14 @@ class TradingBot:
                 self.positions
                 or self.pending_orders
                 or self.binance_user_stream_state.get("needs_rest_reconciliation")
+                or journal_requires_reconciliation
             )
+            if journal_requires_reconciliation:
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
+                self.binance_user_stream_state["last_error"] = (
+                    self.binance_user_stream_state.get("last_error")
+                    or "startup_requires_exchange_reconciliation_after_user_stream_journal"
+                )
             if self.recovery_required:
                 logger.critical(
                     "Recovered %d position(s) and %d pending item(s). "
