@@ -367,6 +367,7 @@ def _binance_order_client(*, amount="0.010", market_info=None, ticker=None):
     )
     client = _client(exchange)
     client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
     client._call = lambda fn, *args, **kwargs: fn(*args, **kwargs)
     return client, exchange
