@@ -434,3 +434,23 @@ def test_binance_spot_accepts_order_after_precision_and_market_filter_validation
     assert result["order_id"] == "order-1"
     exchange.create_order.assert_called_once()
     assert exchange.create_order.call_args.args[3] == pytest.approx(0.01)
+
+
+
+def test_binance_notional_filter_honors_independent_market_min_and_max_flags():
+    client, exchange = _binance_order_client(
+        amount="0.020",
+        market_info=[{
+            "filterType": "NOTIONAL",
+            "minNotional": "1",
+            "maxNotional": "10",
+            "applyMinToMarket": False,
+            "applyMaxToMarket": True,
+        }],
+        ticker={"ask": 1000, "last": 1000},
+    )
+
+    with pytest.raises(ValueError, match="maximum notional"):
+        client.place_order("BTC/USDT", "buy", "market", 0.02)
+
+    exchange.create_order.assert_not_called()
