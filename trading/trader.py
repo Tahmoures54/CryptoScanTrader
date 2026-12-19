@@ -299,7 +299,7 @@ class TradingBot:
             )
             logger.critical(
                 "Binance user-stream journal failed integrity verification; "
-                "trading remains blocked: %s", exc,
+                "trading remains blocked (%s); details redacted.", _safe_error_summary(exc),
             )
 
         if not self.state_file.exists():
@@ -2585,8 +2585,8 @@ class TradingBot:
             self._persist_state()
             logger.critical(
                 "Close submission for %s is uncertain after OCO cancellation; "
-                "position retained and trading locked for exchange reconciliation: %s",
-                symbol, e,
+                "position retained and trading locked for exchange reconciliation (%s); details redacted.",
+                symbol, _safe_error_summary(e),
             )
             return
 
@@ -2885,8 +2885,8 @@ class TradingBot:
             )
         except Exception as e:
             logger.error(
-                "Failed to execute confirmed order for %s: %s",
-                order["symbol"], e,
+                "Failed to execute confirmed order for %s (%s); details redacted.",
+                order["symbol"], _safe_error_summary(e),
             )
             return
 
