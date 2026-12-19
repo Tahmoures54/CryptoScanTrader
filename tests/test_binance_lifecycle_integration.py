@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from trading.trader import TradingBot
+from trading.binance_user_stream import new_user_stream_state
 from trading.binance_user_stream_journal import BinanceUserStreamJournal
 
 
@@ -21,6 +22,7 @@ def _bot(tmp_path):
     bot.binance_user_stream_journal = BinanceUserStreamJournal(
         Path(tmp_path) / "binance_user_stream_events.jsonl"
     )
+    bot.binance_user_stream_state = new_user_stream_state()
     bot.positions = {}
     bot.pending_orders = {}
     bot.current_balance = 250.0
