@@ -49,3 +49,76 @@ def test_legacy_config_without_quote_limits_uses_safe_defaults():
 
     assert config.max_order_quote == 50.0
     assert config.max_total_exposure_quote == 150.0
+
+
+def test_default_open_order_limit_is_conservative_and_valid():
+    config = BotConfig()
+    assert config.max_open_orders == 3
+    assert validate_config(config) == []
+
+
+def test_invalid_open_order_limit_is_rejected():
+    config = BotConfig()
+    config.max_open_orders = 0
+
+    assert any("max_open_orders" in error for error in validate_config(config))
+
+
+def test_legacy_config_migrates_open_order_limit_to_integer():
+    config = BotConfig.from_dict({"max_open_orders": "2"})
+
+    assert config.max_open_orders == 2
+    assert isinstance(config.max_open_orders, int)
+
+
+def test_open_order_cap_counts_remote_orders_and_fails_closed():
+    from trading.trader import TradingBot
+
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(max_open_orders=2)
+    bot.exchange = SimpleNamespace(get_open_orders=lambda: [
+        {"order_id": "101", "client_order_id": "entry-101"},
+        {"order_id": "102", "client_order_id": "entry-102"},
+    ])
+    bot.pending_orders = {}
+
+    import pytest
+    with pytest.raises(RuntimeError, match="Maximum open-order limit"):
+        bot._validate_open_order_limit()
+
+
+def test_open_order_cap_counts_unresolved_local_intents_without_double_counting():
+    from trading.trader import TradingBot
+
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(max_open_orders=2)
+    bot.exchange = SimpleNamespace(get_open_orders=lambda: [
+        {"order_id": "101", "client_order_id": "entry-101"},
+    ])
+    bot.pending_orders = {
+        "known": {
+            "side": "buy", "status": "open",
+            "order_id": "101", "client_order_id": "entry-101",
+        },
+        "unknown": {
+            "side": "buy", "status": "submission_unknown",
+            "client_order_id": "entry-unknown",
+        },
+    }
+
+    import pytest
+    with pytest.raises(RuntimeError, match="Maximum open-order limit"):
+        bot._validate_open_order_limit()
+
+
+def test_open_order_cap_fails_closed_when_exchange_snapshot_is_unavailable():
+    from trading.trader import TradingBot
+
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(max_open_orders=3)
+    bot.exchange = SimpleNamespace(get_open_orders=lambda: None)
+    bot.pending_orders = {}
+
+    import pytest
+    with pytest.raises(RuntimeError, match="response is invalid"):
+        bot._validate_open_order_limit()
