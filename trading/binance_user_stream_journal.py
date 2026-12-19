@@ -63,7 +63,7 @@ class BinanceUserStreamJournal:
 
             if not raw:
                 return []
-            if not raw.endswith(b"\\n"):
+            if not raw.endswith(b"\n"):
                 raise JournalIntegrityError("Journal ends with an incomplete record")
 
             records: List[Dict[str, Any]] = []
