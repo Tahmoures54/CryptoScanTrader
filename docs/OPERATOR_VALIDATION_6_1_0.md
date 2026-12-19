@@ -128,14 +128,17 @@ for manually inspecting open exchange orders and protective OCO lists.
 
 ## Gate 4 — Clean Windows machine, configuration migration and package
 
-The GitHub Actions Windows build and frozen self-check have now completed
-successfully on the exact post-merge `main` commit
-`93ea19f9fd65522f2856e8374ba22335444fa82a` (workflow run `50491703991`).
+The GitHub Actions Windows build and frozen self-check completed successfully
+on the current post-history-rewrite `main` commit
+`3c11b8338ccf98cb20c0fe23154218e7996c958d` (workflow run `50506868614`).
 
 - Artifact: `CryptoScanTrader-6.1.0-Windows-x64`
-- Artifact ID: `17311053064`
-- Size: 86,276,792 bytes
-- GitHub artifact SHA-256 digest: `852f6dbc06b19efa24dead073eb21b5bea0bb4f46c103416e6e6393e6e1babfa`
+- Artifact ID: `17317282081`
+- Size: 86,285,153 bytes
+- GitHub artifact SHA-256 digest: `6d018cbc00f9448b548a368fcf78c613882cb67eff54179dc5ad8c93365ebf61`
+
+This is CI build evidence only. The artifact has not yet passed clean-machine
+installation, GUI, migration, or operator acceptance checks.
 
 This confirms the CI build and frozen self-check for the exact `main` commit;
 it does not replace the separate clean Windows 10/11 machine, GUI, config

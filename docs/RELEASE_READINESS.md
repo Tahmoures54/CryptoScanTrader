@@ -133,10 +133,9 @@ with withdrawals disabled, and an explicit manual activation step.
 The five operator gates and their exact evidence requirements are documented
 in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
 
-- [x] Python CI on the post-merge `main` commit completed successfully (Python
-  3.10, Python 3.11 and full suite).
-- [x] Windows portable package build and frozen self-check completed on the exact post-merge `main` commit `93ea19f9fd65522f2856e8374ba22335444fa82a` (workflow run `50491703991`).
-  Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,276,792 bytes; SHA-256 `852f6dbc06b19efa24dead073eb21b5bea0bb4f46c103416e6e6393e6e1babfa`.
+- [x] Python CI on current `main` commit `3c11b8338ccf98cb20c0fe23154218e7996c958d` completed successfully: Python 3.10 supported-tests, Python 3.11 supported-tests, and full-suite jobs (workflow run `50506868768`).
+- [x] Windows portable package build and frozen self-check completed on the same commit (workflow run `50506868614`). Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,285,153 bytes; SHA-256 `6d018cbc00f9448b548a368fcf78c613882cb67eff54179dc5ad8c93365ebf61`.
+  This is CI build evidence only; clean-machine validation remains open.
 - [ ] External Binance Spot Testnet order/OCO/partial-fill/cancel/reconnect/
   restart lifecycle executed by an operator and reviewed.
 - [ ] Exposure accounting independently compared with real Testnet balances,
@@ -151,9 +150,9 @@ in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
   Commit SHAs before that date no longer exist on `main` or the branches.
 
 **History note (2026-12-19):** the `secrets/` directory added in `916389d` was removed
-from every branch and tag. `main` is now `c9ac348`; commit SHAs cited elsewhere in this
-document and in `OPERATOR_VALIDATION_6_1_0.md` (for example `93ea19f` and `fc61967`)
-predate the rewrite. The artifact SHA-256 above is a file hash and is unchanged.
+from every branch and tag by history rewrite. The current `main` HEAD is
+`3c11b8338ccf98cb20c0fe23154218e7996c958d`. Historical commit references and artifact
+metadata from before the rewrite must not be used as evidence for the current HEAD.
 Pull-request refs (`refs/pull/*`) and GitHub's cached objects can still hold the old
 commits until GitHub Support purges them. This purge is pending.
 
