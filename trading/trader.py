@@ -972,9 +972,21 @@ class TradingBot:
 
         protective_lists: List[Dict[str, Any]] = []
         protective_lists_available = True
-        if str(getattr(self.config, "exchange", "")).lower() == "binance":
+        is_binance = str(getattr(self.config, "exchange", "")).lower() == "binance"
+        is_testnet = bool(getattr(self.config, "testnet", True))
+        if is_binance:
             try:
-                protective_lists = self.exchange.get_open_protective_ocos()
+                if is_testnet:
+                    protective_lists = self.exchange.get_open_protective_ocos()
+                else:
+                    production_reader = getattr(
+                        self.exchange, "get_open_production_protective_ocos_readonly", None
+                    )
+                    if not callable(production_reader):
+                        raise RuntimeError(
+                            "Read-only Binance Production OCO list query is unsupported"
+                        )
+                    protective_lists = production_reader()
             except Exception as exc:
                 protective_lists_available = False
                 errors.append(f"Open protective OCO query failed: {str(exc)[:200]}")
@@ -1104,7 +1116,12 @@ class TradingBot:
                     errors.append(f"No recorded protective OCO ID for tracked position {symbol}")
                     protection_report["status"] = "not_recorded"
                 else:
-                    status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                    status_method = (
+                        "get_protective_oco_status"
+                        if is_testnet
+                        else "get_production_protective_oco_status_readonly"
+                    )
+                    status_reader = getattr(self.exchange, status_method, None)
                     if not callable(status_reader):
                         protection_report["status"] = "status_api_unsupported"
                         errors.append(f"Protective OCO status query unsupported for {symbol}")
