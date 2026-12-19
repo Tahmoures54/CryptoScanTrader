@@ -705,7 +705,12 @@ class TradingBot:
         """Install and durably record exchange-side protection before normal operation."""
         if str(getattr(self.config, "exchange", "")).lower() != "binance":
             return
-        installer = getattr(self.exchange, "place_protective_oco", None)
+        is_testnet = bool(getattr(self.config, "testnet", False))
+        installer_name = (
+            "place_protective_oco"
+            if is_testnet else "place_production_protective_oco"
+        )
+        installer = getattr(self.exchange, installer_name, None)
         if not callable(installer):
             self.recovery_required = True
             position["protection_status"] = "unsupported"
@@ -749,7 +754,11 @@ class TradingBot:
             # An EXECUTING list response alone is not sufficient evidence that
             # both protective child orders are live. Query each child by its
             # exchange ID before marking the position protected.
-            status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+            status_method = (
+                "get_protective_oco_status"
+                if is_testnet else "get_production_protective_oco_status_readonly"
+            )
+            status_reader = getattr(self.exchange, status_method, None)
             if not callable(status_reader):
                 raise RuntimeError("Binance OCO child-order status verification is unavailable.")
             snapshot = status_reader(symbol, str(list_id))
@@ -2385,7 +2394,16 @@ class TradingBot:
         )
         protection_id = pos.get("protection_order_list_id")
         if protection_id:
-            cancel_protection = getattr(self.exchange, "cancel_protective_oco", None)
+            is_testnet = bool(getattr(self.config, "testnet", False))
+            cancel_method = (
+                "cancel_protective_oco"
+                if is_testnet else "cancel_production_protective_oco"
+            )
+            status_method = (
+                "get_protective_oco_status"
+                if is_testnet else "get_production_protective_oco_status_readonly"
+            )
+            cancel_protection = getattr(self.exchange, cancel_method, None)
             if not callable(cancel_protection):
                 self.recovery_required = True
                 pos["protection_status"] = "cancel_unsupported"
@@ -2394,7 +2412,7 @@ class TradingBot:
                 return
             try:
                 cancel_protection(symbol, str(protection_id))
-                status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                status_reader = getattr(self.exchange, status_method, None)
                 if not callable(status_reader):
                     raise RuntimeError("OCO cancellation status verification is unavailable.")
                 snapshot = status_reader(symbol, str(protection_id))
