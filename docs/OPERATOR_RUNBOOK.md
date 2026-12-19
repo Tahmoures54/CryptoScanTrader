@@ -13,8 +13,8 @@ production gate has been explicitly reopened after independent review.
 
 The initial commit `916389d` contained a `secrets/` directory with:
 
-- `secrets/api_key.txt`: a plaintext 36-character API key. The issuing provider
-  has not been verified; confirm whether it is a market-data key or an exchange key.
+- `secrets/api_key.txt`: a 36-character public API key of low value, not an
+  exchange credential (operator-confirmed). It has been revoked and replaced.
 - `secrets/status_key.key`: the Fernet key that encrypts `user_status.enc`.
 - `secrets/user_status.enc`: encrypted local status data encrypted with that key.
 
