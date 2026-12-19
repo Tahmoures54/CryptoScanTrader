@@ -25,6 +25,7 @@ def _bot(tmp_path, monkeypatch, fill_qty=1.0, status="closed", fill_price=101.0)
         max_open_positions=3,
     )
     bot.exchange = SimpleNamespace(
+        get_open_orders=Mock(return_value=[]),
         get_ticker=Mock(return_value={"ask": 100.0, "last": 100.0}),
         get_balance=Mock(return_value=1000.0),
         place_order=Mock(return_value={
