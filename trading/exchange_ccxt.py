@@ -476,12 +476,22 @@ class CCXTClient(ExchangeBase):
                     candidate = float(item["maxQty"])
                     max_amount = min(float(max_amount), candidate) if max_amount is not None else candidate
             elif filter_type in {"MIN_NOTIONAL", "NOTIONAL"}:
-                applies = item.get("applyToMarket", item.get("applyMinToMarket", True))
-                if market_order and applies is False:
-                    continue
-                if item.get("minNotional") not in (None, ""):
+                apply_min = (
+                    item.get("applyToMarket", True)
+                    if filter_type == "MIN_NOTIONAL"
+                    else item.get("applyMinToMarket", True)
+                )
+                apply_max = (
+                    True if filter_type == "MIN_NOTIONAL"
+                    else item.get("applyMaxToMarket", True)
+                )
+                if item.get("minNotional") not in (None, "") and (
+                    not market_order or apply_min is not False
+                ):
                     min_cost = max(float(min_cost or 0), float(item["minNotional"]))
-                if item.get("maxNotional") not in (None, ""):
+                if item.get("maxNotional") not in (None, "") and (
+                    not market_order or apply_max is not False
+                ):
                     candidate = float(item["maxNotional"])
                     max_cost = min(float(max_cost), candidate) if max_cost is not None else candidate
 
