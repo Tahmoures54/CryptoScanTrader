@@ -30,3 +30,22 @@ def test_total_exposure_limit_must_cover_single_order_limit():
     # Both caps are independently valid; the runtime still enforces the
     # aggregate ceiling. This test documents that they remain separate knobs.
     assert validate_config(config) == []
+
+
+def test_legacy_config_migrates_new_quote_limits_to_floats():
+    config = BotConfig.from_dict({
+        "max_order_quote": "75.5",
+        "max_total_exposure_quote": "225",
+    })
+
+    assert config.max_order_quote == 75.5
+    assert isinstance(config.max_order_quote, float)
+    assert config.max_total_exposure_quote == 225.0
+    assert isinstance(config.max_total_exposure_quote, float)
+
+
+def test_legacy_config_without_quote_limits_uses_safe_defaults():
+    config = BotConfig.from_dict({"exchange": "simulator"})
+
+    assert config.max_order_quote == 50.0
+    assert config.max_total_exposure_quote == 150.0
