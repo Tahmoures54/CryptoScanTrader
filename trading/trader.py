@@ -377,6 +377,105 @@ class TradingBot:
                 symbol, side, quantity, intent
             )
 
+    def _validate_entry_quote_risk(self, symbol: str, quantity: float) -> Dict[str, float]:
+        """Apply conservative Binance Spot quote-exposure and free-balance caps."""
+        if str(getattr(self.config, "exchange", "")).strip().lower() != "binance":
+            return {}
+        if not self.exchange:
+            raise RuntimeError("Exchange is unavailable; entry risk cannot be verified.")
+        try:
+            requested_qty = float(quantity)
+            if not is_valid_number(requested_qty) or requested_qty <= 0:
+                raise ValueError("Entry quantity must be positive and finite.")
+            ticker = self.exchange.get_ticker(symbol)
+            price = next(
+                (
+                    float(value) for value in (
+                        ticker.get("ask"), ticker.get("last"), ticker.get("close")
+                    )
+                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                ),
+                None,
+            )
+            if price is None:
+                raise ValueError("A valid ask/last price is required for entry risk checks.")
+            requested_quote = requested_qty * price
+            max_order = float(getattr(self.config, "max_order_quote", getattr(self.config, "fixed_position_quote", 50.0)))
+            max_total = float(getattr(
+                self.config, "max_total_exposure_quote",
+                max_order * int(getattr(self.config, "max_open_positions", 3)),
+            ))
+            if not is_valid_number(max_order) or max_order <= 0:
+                raise ValueError("Maximum order quote cap is invalid.")
+            if not is_valid_number(max_total) or max_total <= 0:
+                raise ValueError("Maximum total exposure cap is invalid.")
+            if requested_quote > max_order:
+                raise RuntimeError(
+                    f"Entry quote value {requested_quote:.8f} exceeds per-order cap {max_order:.8f}."
+                )
+
+            exposure = 0.0
+            for held_symbol, position in self.positions.items():
+                held_qty = float(position.get("quantity", 0.0))
+                held_entry = float(position.get("entry_price", 0.0))
+                if not is_valid_number(held_qty) or held_qty <= 0 or not is_valid_number(held_entry) or held_entry <= 0:
+                    raise ValueError(f"Tracked exposure for {held_symbol} cannot be valued safely.")
+                exposure += held_qty * held_entry
+            for pending in self.pending_orders.values():
+                if str(pending.get("side", "")).lower() != "buy":
+                    continue
+                pending_quote = pending.get("requested_quote")
+                if pending_quote is None:
+                    pending_qty = float(pending.get("requested_qty", 0.0))
+                    pending_symbol = str(pending.get("symbol") or "")
+                    if not is_valid_number(pending_qty) or pending_qty <= 0 or not pending_symbol:
+                        raise ValueError("Pending entry exposure cannot be valued safely.")
+                    pending_ticker = self.exchange.get_ticker(pending_symbol)
+                    pending_price = next(
+                        (
+                            float(value) for value in (
+                                pending_ticker.get("ask"), pending_ticker.get("last"),
+                                pending_ticker.get("close"),
+                            )
+                            if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                        ),
+                        None,
+                    )
+                    if pending_price is None:
+                        raise ValueError("Pending entry market price is unavailable.")
+                    pending_quote = pending_qty * pending_price
+                pending_quote = float(pending_quote)
+                if not is_valid_number(pending_quote) or pending_quote < 0:
+                    raise ValueError("Pending entry quote exposure is invalid.")
+                exposure += pending_quote
+            if exposure + requested_quote > max_total:
+                raise RuntimeError(
+                    f"Total quote exposure {exposure + requested_quote:.8f} exceeds cap {max_total:.8f}."
+                )
+
+            quote_currency = str(getattr(self.config, "quote_currency", "USDT"))
+            free_quote = float(self.exchange.get_balance(quote_currency))
+            if not is_valid_number(free_quote) or free_quote < 0:
+                raise ValueError("Free quote-currency balance is unavailable or invalid.")
+            fee_rate = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+            if not is_valid_number(fee_rate) or not 0 <= fee_rate < 1:
+                raise ValueError("Configured trading fee is invalid.")
+            required_quote = requested_quote * (1.0 + fee_rate)
+            if required_quote > free_quote:
+                raise RuntimeError(
+                    f"Insufficient free {quote_currency}: need {required_quote:.8f}, have {free_quote:.8f}."
+                )
+            return {
+                "reference_price": price,
+                "requested_quote": requested_quote,
+                "existing_quote_exposure": exposure,
+                "free_quote_balance": free_quote,
+            }
+        except Exception as exc:
+            if isinstance(exc, (RuntimeError, ValueError)):
+                raise
+            raise RuntimeError("Could not verify Binance entry risk limits; order refused.") from exc
+
     def _submit_order_with_intent_serialized(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
@@ -388,6 +487,7 @@ class TradingBot:
         intent_key = f"{intent}-intent-{client_order_id}"
         with self.lock:
             if side.lower() == "buy":
+                entry_risk = self._validate_entry_quote_risk(symbol, quantity)
                 if self.recovery_required:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if (
@@ -441,6 +541,9 @@ class TradingBot:
                 "symbol": symbol,
                 "side": side,
                 "requested_qty": float(quantity),
+                "requested_quote": (
+                    entry_risk.get("requested_quote") if side.lower() == "buy" else None
+                ),
                 "client_order_id": client_order_id,
                 "status": "submitting",
                 "created_at": datetime.now().isoformat(),
