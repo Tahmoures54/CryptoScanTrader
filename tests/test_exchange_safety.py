@@ -612,6 +612,14 @@ def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
 
     exchange.cancel_order.assert_called_once()
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
 def test_market_order_submission_is_not_retried_after_http_error(error):
     exchange = SimpleNamespace(
         amount_to_precision=Mock(return_value="0.01"),
