@@ -132,36 +132,37 @@ with withdrawals disabled, and an explicit manual activation step.
 
 ## Post-merge five-gate validation status
 
-The five operator gates and their exact evidence requirements are documented
-in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
+The five operator gates and exact evidence requirements are documented in
+[OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md), with executable
+commands in [PREFLIGHT.md](PREFLIGHT.md) and the detailed audit in
+[RELEASE_AUDIT_6_1_0.md](RELEASE_AUDIT_6_1_0.md).
 
-- [x] Python CI on current `main` commit `3c11b8338ccf98cb20c0fe23154218e7996c958d` completed successfully: Python 3.10 supported-tests, Python 3.11 supported-tests, and full-suite jobs (workflow run `50506868768`).
-- [x] Windows portable package build and frozen self-check completed on the same commit (workflow run `50506868614`). Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,285,153 bytes; SHA-256 `6d018cbc00f9448b548a368fcf78c613882cb67eff54179dc5ad8c93365ebf61`.
-  This is CI build evidence only; clean-machine validation remains open.
-- [ ] External Binance Spot Testnet order/OCO/partial-fill/cancel/reconnect/
-  restart lifecycle executed by an operator and reviewed.
-- [ ] Exposure accounting independently compared with real Testnet balances,
-  locked amounts, fills and commissions across multiple symbols.
-- [ ] Emergency-stop persistence, reset refusal during recovery, and close-only
-  behavior verified in a controlled Testnet session.
-- [ ] Clean Windows machine startup, GUI labels, legacy configuration
-  migration, logs and user-data paths verified.
-- [x] Previously exposed key revoked/replaced and the `secrets/` path removed from branches/tags by history rewrite.
-- [ ] Full Gitleaks scan of the local clone, all refs and complete history, plus confirmation that GitHub cached pull-request refs/forks have been purged.
+- [x] Python CI on audited code commit `3bcf877040ec67832d687bacdcce1e12fa2e0a55`: Python 3.10, Python 3.11 and full-suite jobs passed (workflow run `50525859415`).
+- [x] Windows portable package build and frozen self-check passed on the same code commit (workflow run `50525859432`).
+- [x] Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,290,504 bytes; artifact ID `17324639030`; SHA-256 `df33f77d0b3e383b0b7e1349a5bc0d899488cca847f107795ea2ac6d8c0f69ef`; expires 2027-01-18.
+- [ ] External Binance Spot Testnet order/OCO/partial-fill/cancel/reconnect/restart lifecycle executed by an operator and reviewed.
+- [ ] Exposure accounting independently compared with Testnet balances, locked amounts, fills and commissions across multiple symbols.
+- [ ] Emergency-stop persistence, reset refusal during recovery, and close-only behavior verified in a controlled Testnet session.
+- [ ] Clean Windows machine startup, GUI labels, legacy configuration migration, logs and user-data paths verified.
+- [x] Previously exposed credential revoked/replaced and `secrets/` path removed from branches/tags by history rewrite.
+- [ ] Full Gitleaks scan across the complete local clone, every reachable ref and Git history.
+- [ ] Confirm GitHub cached pull-request refs/forks containing historical secret objects have been purged.
 
-**History note (2026-12-19):** the `secrets/` directory added in `916389d` was removed
-from every branch and tag by history rewrite. The current `main` HEAD is
-`3c11b8338ccf98cb20c0fe23154218e7996c958d`. Historical commit references and artifact
-metadata from before the rewrite must not be used as evidence for the current HEAD.
-Pull-request refs (`refs/pull/*`) and GitHub's cached objects can still hold the old
-commits until GitHub Support purges them. This purge is pending.
+**History note (2026-12-19):** the `secrets/` directory added in `916389d`
+was removed from branches and tags by history rewrite. The exposed credential
+was revoked and replaced. This source-level history note does not prove that
+GitHub cached pull-request refs, forks, downloaded clones or every historical
+object are clean; the full local Gitleaks scan and cache-purge confirmation
+remain open. Do not reuse the exposed credential.
 
-The emergency-stop reset path now fails closed if its cleared state cannot be
+The emergency-stop reset path fails closed if its cleared state cannot be
 persisted: the stop is restored in memory and exchange recovery is required.
 Regression tests cover successful persistence, failed reset persistence and
 refusal to reset during recovery. Additional tests cover pending-entry aggregate
-exposure and fee reserve calculations.
+exposure and fee-reserve calculations.
 
 **Release decision:** do not publish 6.1.0 as production-trading software and do
 not enable Binance Production orders until every unchecked P0 item above has
-operator evidence and independent review. The exact-main Windows artifact is verified for the squash commit, but clean-machine validation and all external operator gates remain open.
+operator evidence and independent review. CI and the Windows portable artifact
+are verified for the audited code commit, but clean-machine validation and all
+external operator gates remain open.
