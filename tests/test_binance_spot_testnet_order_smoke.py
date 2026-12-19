@@ -124,3 +124,47 @@ def test_oco_child_state_must_be_confirmed_active():
 
     with pytest.raises(RuntimeError, match="could not be verified active"):
         run_order_smoke(client, "BTC/USDT", 5.0)
+
+
+
+def test_partial_ioc_fill_is_canceled_once_and_only_filled_quantity_is_protected():
+    client = _client()
+    client.place_order.return_value = {
+        "order_id": "entry-partial",
+        "status": "open",
+        "executed_qty": 0.00002,
+    }
+    client.cancel_order = Mock(return_value={"status": "canceled"})
+    client.get_order_status = Mock(return_value={
+        "order_id": "entry-partial",
+        "status": "canceled",
+        "executed_qty": 0.00002,
+    })
+    client.get_balance_snapshot.return_value = {"free": {"BTC": 0.00002}}
+
+    result = run_order_smoke(client, "BTC/USDT", 5.0)
+
+    client.place_order.assert_called_once()
+    client.cancel_order.assert_called_once_with("BTC/USDT", "entry-partial")
+    client.get_order_status.assert_called_once_with("BTC/USDT", "entry-partial")
+    client.place_protective_oco.assert_called_once()
+    assert client.place_protective_oco.call_args.kwargs["quantity"] == pytest.approx(0.00002)
+    assert result["filled_quantity"] == pytest.approx(0.00002)
+    assert result["protected_quantity"] == pytest.approx(0.00002)
+
+
+def test_uncertain_ioc_cancel_aborts_without_creating_oco_or_resubmitting():
+    client = _client()
+    client.place_order.return_value = {
+        "order_id": "entry-cancel-uncertain",
+        "status": "open",
+        "executed_qty": 0.00002,
+    }
+    client.cancel_order = Mock(side_effect=TimeoutError("cancel response lost"))
+
+    with pytest.raises(TimeoutError):
+        run_order_smoke(client, "BTC/USDT", 5.0)
+
+    client.place_order.assert_called_once()
+    client.cancel_order.assert_called_once_with("BTC/USDT", "entry-cancel-uncertain")
+    client.place_protective_oco.assert_not_called()
