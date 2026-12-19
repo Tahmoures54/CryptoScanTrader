@@ -81,6 +81,7 @@ def test_persisted_state_is_written_atomically(tmp_path):
 def test_confirmed_order_uses_exchange_fill_not_signal_price(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.get_balance.return_value = 1000.0
     bot.exchange.place_order.return_value = {
         "order_id": "entry-1",
@@ -181,6 +182,7 @@ def test_live_exchange_is_blocked_until_recovery_and_protection_exist(monkeypatc
 def test_order_submission_timeout_persists_unknown_intent_and_blocks_restart(tmp_path):
     bot = _stateful_bot(tmp_path)
     bot.exchange = Mock()
+    bot.exchange.get_open_orders.return_value = []
     bot.exchange.place_order.side_effect = TimeoutError("network timeout after submit")
     with pytest.raises(TimeoutError):
         bot._submit_order_with_intent("BTC/USDT", "buy", 0.1, "entry")
