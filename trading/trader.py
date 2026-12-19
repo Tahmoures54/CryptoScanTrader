@@ -414,6 +414,19 @@ class TradingBot:
             return {}
         if not self.exchange:
             raise RuntimeError("Exchange is unavailable; entry risk cannot be verified.")
+        quote_currency = str(getattr(self.config, "quote_currency", "USDT")).strip().upper()
+        symbol_parts = str(symbol or "").split("/", 1)
+        if len(symbol_parts) == 2:
+            symbol_quote = symbol_parts[1].split(":", 1)[0].upper()
+        else:
+            normalized_symbol = "".join(
+                character for character in str(symbol or "").upper() if character.isalnum()
+            )
+            symbol_quote = quote_currency if quote_currency and normalized_symbol.endswith(quote_currency) else ""
+        if not quote_currency or symbol_quote != quote_currency:
+            raise RuntimeError(
+                f"Entry symbol {symbol} quote asset does not match configured quote currency {quote_currency}."
+            )
         configured_symbols = getattr(self.config, "trading_pairs", None)
         if isinstance(configured_symbols, (list, tuple)) and configured_symbols:
             normalize_symbol = lambda value: "".join(
@@ -507,7 +520,6 @@ class TradingBot:
                     f"Total quote exposure {exposure + requested_quote:.8f} exceeds cap {max_total:.8f}."
                 )
 
-            quote_currency = str(getattr(self.config, "quote_currency", "USDT"))
             free_quote = float(self.exchange.get_balance(quote_currency))
             if not is_valid_number(free_quote) or free_quote < 0:
                 raise ValueError("Free quote-currency balance is unavailable or invalid.")
