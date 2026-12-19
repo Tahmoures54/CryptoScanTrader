@@ -52,3 +52,26 @@ Before publishing a security report, remove API keys, account identifiers, local
 Premium payment activation is disabled in the 6.0.2 source release. The codebase contains a local TRC20 verification path, but the payment screen must not accept or solicit funds until wallet ownership, the TRON network, USDT contract, displayed plan prices, transaction parsing, replay behavior, and user-facing activation have been independently verified. Do not send USDT in this release.
 
 If local best-effort activation is re-enabled later, it must be described accurately: device-local encryption and replay checks can deter accidental reuse but cannot prevent a determined user from patching the client, altering local files, resetting the installation, or reusing a payment on another device. It is not a central ledger or tamper-proof entitlement.
+
+
+## 6.1.0 release audit checklist
+
+The following are source-review controls, not an independent penetration test:
+
+- [x] Production order submission is blocked in the trader configuration path and the GUI safety policy; regression tests exercise the live-trading refusal.
+- [x] Exchange API credentials can be supplied through local environment variables; the application documentation warns against committing credentials or sharing logs.
+- [x] Testnet scripts use separately named Testnet credential variables and require explicit Testnet acknowledgement.
+- [x] Generic order creation and native OCO mutations avoid blind retries after ambiguous responses; generic order cancellation is being hardened separately in PR #93.
+- [ ] Run Gitleaks across the complete local clone, every reachable branch/tag, and Git history. A repository code-search query is not a substitute for this scan.
+- [ ] Independently verify that any previously exposed credential is revoked and that GitHub cached pull-request refs/forks are handled.
+- [ ] Complete an independent threat model, local-file permission review, dependency/license review, and clean-machine package inspection.
+
+### Findings and boundaries
+
+- A source search for obvious `api_secret`, `private_key`, and `withdraw` identifiers did not return code-search matches during this pass. This is **not** proof that every historical object, generated artifact, encoded value, or dependency is free of secrets; the full local history scan remains open.
+- No application-level withdrawal operation was identified in the reviewed trading path. Withdrawal permission is ultimately controlled by the exchange API-key settings. The operator must verify that withdrawals are disabled in the Binance account; source code cannot enforce that account-side permission.
+- GUI-entered exchange credentials are encrypted locally, but the encryption key is stored beside the config file in the same user-data directory. This is protection against casual inspection, not a secure vault against another process running as the same user.
+- Local trading state and journals are operator-controlled files, not a tamper-resistant central ledger. Recovery requires exchange-side reconciliation.
+- Production OCO adapter methods exist at the low-level adapter boundary, but trader configuration validation and GUI policy must continue to prevent Production order execution.
+
+Do not mark the unchecked items complete based only on CI.
