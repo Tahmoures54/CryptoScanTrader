@@ -229,6 +229,7 @@ def test_recovery_monitor_selects_production_transport_without_starting_trading(
     bot.config.api_key = "test-key"
     bot.config.api_secret = "test-secret"
     bot.recovery_required = True
+    bot.running = False
     bot._binance_user_stream_client = None
     fake_client = SimpleNamespace(start=lambda: setattr(fake_client, "started", True))
     fake_client.started = False
