@@ -570,3 +570,137 @@ def test_binance_spot_rejects_quantity_not_aligned_to_step_size():
         client.place_order("BTC/USDT", "buy", "market", 0.0105)
 
     exchange.create_order.assert_not_called()
+
+
+def test_generic_order_cancel_is_not_retried_after_ambiguous_timeout():
+    exchange = SimpleNamespace(
+        cancel_order=Mock(side_effect=TimeoutError("response lost after acceptance"))
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="outcome.*unknown.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-123")
+
+    exchange.cancel_order.assert_called_once()
+    assert exchange.cancel_order.call_args.args == (
+        "order-123", "BTC/USDT", {"recvWindow": client.DEFAULT_RECV_WINDOW}
+    )
+
+
+def test_generic_order_cancel_preserves_exchange_status_without_assuming_success():
+    exchange = SimpleNamespace(
+        cancel_order=Mock(return_value={"id": "order-123", "status": "canceled"})
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    result = client.cancel_order("BTC/USDT", "order-123")
+
+    assert result["status"] == "canceled"
+    assert result["raw"]["id"] == "order-123"
+    exchange.cancel_order.assert_called_once()
+
+
+def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
+    exchange = SimpleNamespace(cancel_order=Mock(return_value=None))
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="response.*ambiguous.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-123")
+
+    exchange.cancel_order.assert_called_once()
+
+def test_market_order_submission_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        amount_to_precision=Mock(return_value="0.01"),
+        createMarketBuyOrderRequiresPrice=False,
+        create_order=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.place_order(
+            symbol="BTC/USDT", side="buy", order_type="market",
+            quantity=0.01, clientOrderId="cs-http-error-test",
+        )
+
+    exchange.create_order.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_order_cancellation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(cancel_order=Mock(side_effect=error))
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="outcome.*unknown.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-http-error")
+
+    exchange.cancel_order.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_binance_oco_creation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        amount_to_precision=Mock(return_value="0.010"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        fetch_ticker=Mock(return_value={"last": 65000}),
+        request=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.place_protective_oco("BTC/USDT", 0.01, 62000, 70000)
+
+    exchange.request.assert_called_once()
+    assert exchange.request.call_args.args[:3] == (
+        "orderList/oco", "private", "POST"
+    )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("429 Too Many Requests"),
+        RuntimeError("500 Internal Server Error"),
+        RuntimeError("503 Service Unavailable"),
+    ],
+)
+def test_binance_oco_cancellation_is_not_retried_after_http_error(error):
+    exchange = SimpleNamespace(
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(side_effect=error),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError):
+        client.cancel_protective_oco("BTC/USDT", "123")
+
+    exchange.request.assert_called_once()
+    assert exchange.request.call_args.args[:3] == (
+        "orderList", "private", "DELETE"
+    )
