@@ -186,6 +186,13 @@ class TradingBot:
         if not self.exchange:
             raise RuntimeError("Exchange initialization failed")
 
+        # Every Binance Spot session must establish a fresh account baseline
+        # before entries are allowed. This catches pre-existing manual orders,
+        # balances and OCO lists even when this is a first launch with no local
+        # journal or persisted position state.
+        if str(getattr(self.config, "exchange", "")).strip().lower() == "binance":
+            self.recovery_required = True
+
         # Resolve trading pairs
         self.trading_pairs_resolved: Dict[str, str] = {}
         for s in (getattr(self.config, "trading_pairs", None) or []):
