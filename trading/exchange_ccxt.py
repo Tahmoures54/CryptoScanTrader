@@ -842,7 +842,7 @@ class CCXTClient(ExchangeBase):
                 child_statuses.append({
                     "order_id": normalized_id,
                     "status": "UNKNOWN",
-                    "query_error": str(exc)[:200],
+                    "query_error": type(exc).__name__,
                 })
 
         raw["child_order_statuses"] = child_statuses
@@ -1021,7 +1021,7 @@ class CCXTClient(ExchangeBase):
                 child_statuses.append({
                     "order_id": normalized_id,
                     "status": "UNKNOWN",
-                    "query_error": str(exc)[:200],
+                    "query_error": type(exc).__name__,
                 })
         raw["child_order_statuses"] = child_statuses
         return raw
