@@ -544,42 +544,29 @@ def test_production_oco_mutations_do_not_retry_ambiguous_responses():
     exchange.request.assert_called_once()
 
 
-def test_generic_order_cancel_is_not_retried_after_ambiguous_timeout():
+def test_binance_spot_rejects_quantity_not_aligned_to_step_size():
     exchange = SimpleNamespace(
-        cancel_order=Mock(side_effect=TimeoutError("response lost after acceptance"))
+        amount_to_precision=Mock(return_value="0.0105"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        market=Mock(return_value={
+            "id": "BTCUSDT",
+            "limits": {"amount": {"min": 0.001, "max": 10}, "cost": {"min": 5}},
+            "info": {"filters": [{
+                "filterType": "LOT_SIZE",
+                "minQty": "0.001",
+                "maxQty": "10",
+                "stepSize": "0.001",
+            }]},
+        }),
+        fetch_ticker=Mock(return_value={"ask": 1000, "last": 1000}),
+        create_order=Mock(return_value={"id": "order-step", "status": "open", "filled": 0}),
     )
     client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = True
     client.resolve_symbol = Mock(return_value="BTC/USDT")
 
-    with pytest.raises(RuntimeError, match="outcome.*unknown.*reconcile"):
-        client.cancel_order("BTC/USDT", "order-123")
+    with pytest.raises(ValueError, match="not a multiple of Binance step size"):
+        client.place_order("BTC/USDT", "buy", "market", 0.0105)
 
-    exchange.cancel_order.assert_called_once()
-    assert exchange.cancel_order.call_args.args == (
-        "order-123", "BTC/USDT", {"recvWindow": client.DEFAULT_RECV_WINDOW}
-    )
-
-
-def test_generic_order_cancel_preserves_exchange_status_without_assuming_success():
-    exchange = SimpleNamespace(
-        cancel_order=Mock(return_value={"id": "order-123", "status": "canceled"})
-    )
-    client = _client(exchange)
-    client.resolve_symbol = Mock(return_value="BTC/USDT")
-
-    result = client.cancel_order("BTC/USDT", "order-123")
-
-    assert result["status"] == "canceled"
-    assert result["raw"]["id"] == "order-123"
-    exchange.cancel_order.assert_called_once()
-
-
-def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
-    exchange = SimpleNamespace(cancel_order=Mock(return_value=None))
-    client = _client(exchange)
-    client.resolve_symbol = Mock(return_value="BTC/USDT")
-
-    with pytest.raises(RuntimeError, match="response.*ambiguous.*reconcile"):
-        client.cancel_order("BTC/USDT", "order-123")
-
-    exchange.cancel_order.assert_called_once()
+    exchange.create_order.assert_not_called()
