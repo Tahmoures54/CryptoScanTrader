@@ -277,3 +277,76 @@ def test_binance_oco_rejects_production_host_even_if_sandbox_flag_is_set():
         client.get_open_protective_ocos("BTC/USDT")
 
     exchange.request.assert_not_called()
+
+
+def test_production_readonly_oco_queries_require_exact_production_host():
+    exchange = SimpleNamespace(
+        urls={"api": {"public": "https://api.binance.com/api/v3"}},
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(return_value=[]),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    assert client.get_open_production_protective_ocos_readonly("BTC/USDT") == []
+    exchange.request.assert_called_once_with(
+        "openOrderList", "private", "GET", {"symbol": "BTCUSDT"}
+    )
+
+
+def test_production_readonly_oco_queries_reject_testnet_and_sandbox_hosts():
+    for host, sandbox in (
+        ("https://testnet.binance.vision/api/v3", False),
+        ("https://api.binance.com/api/v3", True),
+    ):
+        exchange = SimpleNamespace(
+            urls={"api": {"public": host}},
+            market=Mock(return_value={"id": "BTCUSDT"}),
+            request=Mock(),
+        )
+        client = _client(exchange)
+        client.exchange_id = "binance"
+        client._sandbox_enabled = sandbox
+        client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+        with pytest.raises(RuntimeError, match="Production recovery queries"):
+            client.get_open_production_protective_ocos_readonly("BTC/USDT")
+        exchange.request.assert_not_called()
+
+
+def test_production_readonly_oco_status_fetches_child_states_without_mutations():
+    exchange = SimpleNamespace(
+        urls={"api": {"public": "https://api.binance.com/api/v3"}},
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        request=Mock(return_value={
+            "orderListId": 987,
+            "symbol": "BTCUSDT",
+            "listOrderStatus": "EXECUTING",
+            "orders": [
+                {"orderId": 501, "clientOrderId": "tp-501"},
+                {"orderId": 502, "clientOrderId": "sl-502"},
+            ],
+        }),
+        fetch_order=Mock(side_effect=[
+            {"id": "501", "symbol": "BTC/USDT", "status": "open", "filled": 0.002},
+            {"id": "502", "symbol": "BTC/USDT", "status": "open", "filled": 0.0},
+        ]),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client._call = lambda fn, *args, **kwargs: fn(*args, **kwargs)
+
+    result = client.get_production_protective_oco_status_readonly("BTC/USDT", "987")
+
+    assert [row["status"] for row in result["child_order_statuses"]] == [
+        "PARTIALLY_FILLED", "NEW"
+    ]
+    assert [row["order_id"] for row in result["child_order_statuses"]] == ["501", "502"]
+    assert exchange.request.call_args.args[:3] == ("orderList", "private", "GET")
+    assert exchange.fetch_order.call_count == 2
+    # The only native request is GET orderList; no order create/cancel endpoint is used.
+    assert exchange.request.call_args.args[2] == "GET"

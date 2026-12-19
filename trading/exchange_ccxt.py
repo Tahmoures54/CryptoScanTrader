@@ -539,6 +539,31 @@ class CCXTClient(ExchangeBase):
                 "testnet.binance.vision; refusing an unverified endpoint."
             )
 
+    def _require_binance_spot_production_readonly(self) -> None:
+        """Require the exact Binance Spot Production REST host for read-only queries."""
+        if self.exchange_id != "binance" or self.futures:
+            raise NotImplementedError("Production recovery queries require Binance Spot.")
+        if getattr(self, "_sandbox_enabled", False):
+            raise RuntimeError("Production recovery queries refuse an enabled sandbox.")
+        urls = getattr(getattr(self, "exchange", None), "urls", None)
+        api_urls = urls.get("api") if isinstance(urls, dict) else None
+
+        def hosts(value: Any):
+            if isinstance(value, str):
+                yield (urlparse(value).hostname or "").lower()
+            elif isinstance(value, dict):
+                for nested in value.values():
+                    yield from hosts(nested)
+            elif isinstance(value, (list, tuple)):
+                for nested in value:
+                    yield from hosts(nested)
+
+        if "api.binance.com" not in set(hosts(api_urls)):
+            raise RuntimeError(
+                "Production recovery queries require the resolved REST host "
+                "api.binance.com; refusing an unverified endpoint."
+            )
+
     def place_protective_oco(
         self,
         symbol: str,
@@ -701,6 +726,93 @@ class CCXTClient(ExchangeBase):
         raw = self.exchange.request("openOrderList", "private", "GET", params)
         if not isinstance(raw, list):
             raise RuntimeError("Binance openOrderList returned an unexpected response.")
+        return raw
+
+    def get_production_protective_oco_status_readonly(
+        self, symbol: str, order_list_id: str
+    ) -> Dict[str, Any]:
+        """Read a Production OCO list and both child orders; never mutates exchange state."""
+        self._require_binance_spot_production_readonly()
+        formatted = self.resolve_symbol(symbol)
+        market_id = str(self.exchange.market(formatted).get("id") or "")
+        if not market_id or not str(order_list_id).strip():
+            raise ValueError("A valid Binance market and order-list ID are required.")
+        raw = self.exchange.request(
+            "orderList", "private", "GET",
+            {"symbol": market_id, "orderListId": int(order_list_id)},
+        )
+        if not isinstance(raw, dict):
+            raise RuntimeError("Binance Production orderList returned an unexpected response.")
+
+        children = raw.get("orders") or []
+        child_statuses: List[Dict[str, Any]] = []
+        seen_ids = set()
+        for child in children:
+            if not isinstance(child, dict):
+                child_statuses.append({"status": "UNKNOWN", "query_error": "invalid child row"})
+                continue
+            child_id = child.get("orderId") or child.get("order_id")
+            if child_id is None:
+                child_statuses.append({
+                    "client_order_id": child.get("clientOrderId") or child.get("client_order_id"),
+                    "status": "UNKNOWN",
+                    "query_error": "missing exchange child order ID",
+                })
+                continue
+            normalized_id = str(child_id)
+            if normalized_id in seen_ids:
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "status": "UNKNOWN",
+                    "query_error": "duplicate child order ID",
+                })
+                continue
+            seen_ids.add(normalized_id)
+            try:
+                status = self.get_order_status(formatted, normalized_id)
+                normalized_status = str(status.get("status") or "UNKNOWN").upper()
+                executed_qty = status.get("executed_qty")
+                try:
+                    has_partial_fill = float(executed_qty or 0) > 0
+                except (TypeError, ValueError):
+                    has_partial_fill = False
+                status_map = {
+                    "CLOSED": "FILLED",
+                    "OPEN": "PARTIALLY_FILLED" if has_partial_fill else "NEW",
+                    "CANCELED": "CANCELED",
+                    "CANCELLED": "CANCELED",
+                    "EXPIRED": "EXPIRED",
+                    "REJECTED": "REJECTED",
+                }
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "client_order_id": child.get("clientOrderId") or status.get("client_order_id"),
+                    "symbol": status.get("symbol") or raw.get("symbol"),
+                    "status": status_map.get(normalized_status, normalized_status),
+                    "executed_qty": executed_qty,
+                    "quantity": status.get("quantity"),
+                })
+            except Exception as exc:
+                child_statuses.append({
+                    "order_id": normalized_id,
+                    "status": "UNKNOWN",
+                    "query_error": str(exc)[:200],
+                })
+        raw["child_order_statuses"] = child_statuses
+        return raw
+
+    def get_open_production_protective_ocos_readonly(
+        self, symbol: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Read all open Production OCO lists; never cancels or changes them."""
+        self._require_binance_spot_production_readonly()
+        params: Dict[str, Any] = {}
+        if symbol:
+            formatted = self.resolve_symbol(symbol)
+            params["symbol"] = str(self.exchange.market(formatted).get("id") or "")
+        raw = self.exchange.request("openOrderList", "private", "GET", params)
+        if not isinstance(raw, list):
+            raise RuntimeError("Binance Production openOrderList returned an unexpected response.")
         return raw
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict[str, Any]:
