@@ -290,3 +290,18 @@ def test_binance_entry_quote_risk_rejects_insufficient_free_quote_balance(tmp_pa
         assert "Insufficient free USDT" in str(exc)
     else:
         raise AssertionError("Entry without enough free quote balance was accepted")
+
+
+
+def test_binance_entry_quote_risk_rejects_symbol_outside_configured_allowlist(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.trading_pairs = ["BTCUSDT", "ETHUSDT"]
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+
+    try:
+        bot._validate_entry_quote_risk("SOL/USDT", 0.1)
+    except RuntimeError as exc:
+        assert "allowlist" in str(exc)
+    else:
+        raise AssertionError("Unconfigured symbol was accepted for entry")
+    bot.exchange.get_ticker.assert_not_called()
