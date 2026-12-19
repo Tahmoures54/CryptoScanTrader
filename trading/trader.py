@@ -588,10 +588,16 @@ class TradingBot:
             unresolved_local += 1
 
         observed = len(remote_orders) + unresolved_local
-        if observed >= maximum:
+        # A new Binance Spot position requires two native OCO child orders.
+        # Reserve both slots before entry so the cap cannot be exceeded by the
+        # protection that must be installed immediately after a confirmed fill.
+        required_protection_orders = 2
+        projected = observed + required_protection_orders
+        if projected > maximum:
             raise RuntimeError(
                 f"Maximum open-order limit reached ({maximum}); "
-                f"{observed} exchange or unresolved local orders are already active."
+                f"{observed} exchange or unresolved local orders plus "
+                f"{required_protection_orders} required OCO child orders would exceed the cap."
             )
 
     def _submit_order_with_intent_serialized(
