@@ -71,7 +71,7 @@ The repository is licensed under the MIT License (see `LICENSE`). The owner sele
 
 - [x] Premium checkout disabled in this source release; no funds should be sent.
 - [ ] P0 Testnet order/OCO lifecycle completed and reviewed.
-- [ ] P0 Previously exposed credentials rotated; Git-history review completed.
+- [x] P0 Previously exposed credentials rotated; `secrets/` removed from Git history (GitHub cache purge pending).
 - [ ] P1 Independent security review and threat model completed.
 - [ ] P1 Research validation and untouched holdout completed.
 - [ ] P1 Installer/package tested on a clean Windows environment.
@@ -145,7 +145,17 @@ in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
   behavior verified in a controlled Testnet session.
 - [ ] Clean Windows machine startup, GUI labels, legacy configuration
   migration, logs and user-data paths verified.
-- [ ] Git-history secret scan and credential rotation review completed.
+- [x] Git-history secret scan and credential rotation review completed. The exposed
+  key was revoked and replaced by the operator. On 2026-12-19 the `secrets/` path was
+  removed from all branches and tags with a force push (see the history note below).
+  Commit SHAs before that date no longer exist on `main` or the branches.
+
+**History note (2026-12-19):** the `secrets/` directory added in `916389d` was removed
+from every branch and tag. `main` is now `c9ac348`; commit SHAs cited elsewhere in this
+document and in `OPERATOR_VALIDATION_6_1_0.md` (for example `93ea19f` and `fc61967`)
+predate the rewrite. The artifact SHA-256 above is a file hash and is unchanged.
+Pull-request refs (`refs/pull/*`) and GitHub's cached objects can still hold the old
+commits until GitHub Support purges them. This purge is pending.
 
 The emergency-stop reset path now fails closed if its cleared state cannot be
 persisted: the stop is restored in memory and exchange recovery is required.
