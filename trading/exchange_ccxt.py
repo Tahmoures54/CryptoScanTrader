@@ -1011,13 +1011,26 @@ class CCXTClient(ExchangeBase):
         return raw
 
     def cancel_order(self, symbol: str, order_id: str) -> Dict[str, Any]:
+        """Request one cancellation; an ambiguous response must be reconciled, never retried."""
         formatted = self.resolve_symbol(symbol)
         params = self._ensure_recv_window({})
         try:
-            raw = self._call(self.exchange.cancel_order, order_id, formatted, params)
-        except Exception:
-            raw = self._call(self.exchange.cancel_order, order_id, formatted)
-        return {"order_id": order_id, "status": "canceled", "raw": raw}
+            # Cancellation is a state-changing operation. A timeout may occur
+            # after the exchange accepted it, so neither retry nor signature-
+            # changing fallback is safe here. The caller must fetch fresh status.
+            raw = self.exchange.cancel_order(order_id, formatted, params)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Cancellation outcome for order {order_id} is unknown; "
+                "reconcile exchange order status before taking further action."
+            ) from exc
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                f"Cancellation response for order {order_id} is ambiguous; "
+                "reconcile exchange order status before taking further action."
+            )
+        status = str(raw.get("status") or "unknown").strip().lower()
+        return {"order_id": order_id, "status": status, "raw": raw}
 
     def get_open_orders(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         params = self._ensure_recv_window({})

@@ -542,3 +542,44 @@ def test_production_oco_mutations_do_not_retry_ambiguous_responses():
     with pytest.raises(TimeoutError):
         client.place_production_protective_oco("BTC/USDT", 0.01, 62000, 70000)
     exchange.request.assert_called_once()
+
+
+def test_generic_order_cancel_is_not_retried_after_ambiguous_timeout():
+    exchange = SimpleNamespace(
+        cancel_order=Mock(side_effect=TimeoutError("response lost after acceptance"))
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="outcome.*unknown.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-123")
+
+    exchange.cancel_order.assert_called_once()
+    assert exchange.cancel_order.call_args.args == (
+        "order-123", "BTC/USDT", {"recvWindow": client.DEFAULT_RECV_WINDOW}
+    )
+
+
+def test_generic_order_cancel_preserves_exchange_status_without_assuming_success():
+    exchange = SimpleNamespace(
+        cancel_order=Mock(return_value={"id": "order-123", "status": "canceled"})
+    )
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    result = client.cancel_order("BTC/USDT", "order-123")
+
+    assert result["status"] == "canceled"
+    assert result["raw"]["id"] == "order-123"
+    exchange.cancel_order.assert_called_once()
+
+
+def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
+    exchange = SimpleNamespace(cancel_order=Mock(return_value=None))
+    client = _client(exchange)
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="response.*ambiguous.*reconcile"):
+        client.cancel_order("BTC/USDT", "order-123")
+
+    exchange.cancel_order.assert_called_once()
