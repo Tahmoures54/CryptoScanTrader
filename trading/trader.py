@@ -456,36 +456,49 @@ class TradingBot:
             exposure = 0.0
             for held_symbol, position in self.positions.items():
                 held_qty = float(position.get("quantity", 0.0))
-                held_entry = float(position.get("entry_price", 0.0))
-                if not is_valid_number(held_qty) or held_qty <= 0 or not is_valid_number(held_entry) or held_entry <= 0:
+                if not is_valid_number(held_qty) or held_qty <= 0:
                     raise ValueError(f"Tracked exposure for {held_symbol} cannot be valued safely.")
-                exposure += held_qty * held_entry
+                held_ticker = self.exchange.get_ticker(held_symbol)
+                held_price = next(
+                    (
+                        float(value) for value in (
+                            held_ticker.get("bid"), held_ticker.get("last"),
+                            held_ticker.get("close"),
+                        )
+                        if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                    ),
+                    None,
+                )
+                if held_price is None:
+                    raise ValueError(f"Current market value for tracked position {held_symbol} is unavailable.")
+                exposure += held_qty * held_price
             for pending in self.pending_orders.values():
                 if str(pending.get("side", "")).lower() != "buy":
                     continue
-                pending_quote = pending.get("requested_quote")
-                if pending_quote is None:
-                    pending_qty = float(pending.get("requested_qty", 0.0))
-                    pending_symbol = str(pending.get("symbol") or "")
-                    if not is_valid_number(pending_qty) or pending_qty <= 0 or not pending_symbol:
-                        raise ValueError("Pending entry exposure cannot be valued safely.")
-                    pending_ticker = self.exchange.get_ticker(pending_symbol)
-                    pending_price = next(
-                        (
-                            float(value) for value in (
-                                pending_ticker.get("ask"), pending_ticker.get("last"),
-                                pending_ticker.get("close"),
-                            )
-                            if value not in (None, "") and is_valid_number(value) and float(value) > 0
-                        ),
-                        None,
-                    )
-                    if pending_price is None:
-                        raise ValueError("Pending entry market price is unavailable.")
-                    pending_quote = pending_qty * pending_price
-                pending_quote = float(pending_quote)
-                if not is_valid_number(pending_quote) or pending_quote < 0:
-                    raise ValueError("Pending entry quote exposure is invalid.")
+                pending_qty = float(pending.get("requested_qty", 0.0))
+                pending_symbol = str(pending.get("symbol") or "")
+                if not is_valid_number(pending_qty) or pending_qty <= 0 or not pending_symbol:
+                    raise ValueError("Pending entry exposure cannot be valued safely.")
+                pending_ticker = self.exchange.get_ticker(pending_symbol)
+                pending_price = next(
+                    (
+                        float(value) for value in (
+                            pending_ticker.get("ask"), pending_ticker.get("last"),
+                            pending_ticker.get("close"),
+                        )
+                        if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                    ),
+                    None,
+                )
+                if pending_price is None:
+                    raise ValueError("Pending entry market price is unavailable.")
+                pending_quote = pending_qty * pending_price
+                recorded_quote = pending.get("requested_quote")
+                if recorded_quote is not None:
+                    recorded_quote = float(recorded_quote)
+                    if not is_valid_number(recorded_quote) or recorded_quote < 0:
+                        raise ValueError("Pending entry recorded quote exposure is invalid.")
+                    pending_quote = max(pending_quote, recorded_quote)
                 exposure += pending_quote
             if exposure + requested_quote > max_total:
                 raise RuntimeError(
