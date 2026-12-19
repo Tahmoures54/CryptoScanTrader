@@ -108,6 +108,9 @@ def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
     restored.exchange = exchange
     restored._load_persistent_state()
     assert restored.recovery_required is True
+    # Recovery must re-authenticate the stream after restart before a fresh
+    # REST snapshot can be acknowledged by the operator.
+    restored.mark_binance_user_stream_connected()
     assert restored.positions["BTC/USDT"]["protection_order_list_id"] == "testnet-oco-001"
 
     exchange.get_balance_snapshot.return_value = {
