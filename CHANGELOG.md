@@ -3,6 +3,21 @@
 All notable changes to CryptoScanTrader are recorded here. The version shown
 by the application comes from `core/config.py` (`APP_VERSION`).
 
+## 6.1.0 — Release candidate hardening (in progress)
+
+### Added
+- Binance Spot quote-exposure limits, authenticated User Data Stream monitoring,
+  durable event journaling, and explicit operator recovery review.
+- Additional fail-closed checks for exchange precision, market filters, and
+  restart/reconciliation state.
+
+### Status
+- This is a release candidate workstream, not a production-trading release.
+- Production order submission remains disabled.
+- A complete external Binance Spot Testnet order/OCO/restart lifecycle and
+  independent clean-machine verification are still required before publication.
+
+
 ## 6.0.1 — Release-hygiene pass
 
 ### Fixed

@@ -33,6 +33,7 @@ def _order_status_regresses(previous: str, current: str) -> bool:
 def new_user_stream_state() -> Dict[str, Any]:
     return {
         "connected": False,
+        "connected_at": None,
         "last_event_at": None,
         "last_event_time": None,
         "last_disconnect_at": None,
@@ -108,6 +109,7 @@ def ingest_user_stream_event(
 
     if event_type in {"eventStreamTerminated", "serverShutdown"}:
         state["connected"] = False
+        state["connected_at"] = None
         state["last_disconnect_at"] = now
         state["disconnect_reason"] = "exchange_" + event_type
         state["needs_rest_reconciliation"] = True
@@ -269,6 +271,7 @@ def mark_user_stream_disconnected(
 ) -> Dict[str, Any]:
     state = dict(current or new_user_stream_state())
     state["connected"] = False
+    state["connected_at"] = None
     state["last_disconnect_at"] = datetime.now(timezone.utc).isoformat()
     state["disconnect_reason"] = str(reason or "connection_lost")[:200]
     state["needs_rest_reconciliation"] = True

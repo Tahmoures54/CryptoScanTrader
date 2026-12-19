@@ -1348,12 +1348,12 @@ def test_user_stream_disconnect_with_exposure_sets_recovery_lock(tmp_path):
     assert bot.recovery_required is True
 
 
-def test_user_stream_event_handler_rejects_non_testnet_exchange(tmp_path):
+def test_user_stream_event_handler_rejects_non_spot_exchange_modes(tmp_path):
     bot = _stateful_bot(tmp_path)
-    bot.config = SimpleNamespace(exchange="binance", testnet=False)
+    bot.config = SimpleNamespace(exchange="binance", testnet=False, futures=True)
     bot.binance_user_stream_state = {}
 
-    with pytest.raises(RuntimeError, match="Spot Testnet"):
+    with pytest.raises(RuntimeError, match="Binance Spot only"):
         bot.handle_binance_user_stream_event({"e": "listStatus"})
 
 
@@ -1397,7 +1397,7 @@ def test_recovery_report_is_incomplete_while_stream_gap_remains_unresolved(tmp_p
 
     assert report["complete"] is False
     assert report["automatic_clear"] is False
-    assert any("user-stream gap remains unresolved" in error for error in report["errors"])
+    assert any("user-stream gap cannot be acknowledged" in error for error in report["errors"])
     assert bot.recovery_required is True
 
 

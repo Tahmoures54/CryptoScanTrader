@@ -6,7 +6,7 @@ CryptoScanTrader is a Python desktop application for cryptocurrency market scann
 
 ## Current status
 
-- **Version:** 6.0.2 source release.
+- **Version:** 6.1.0 release candidate (not yet published).
 
 - **Application:** Python desktop GUI (Tkinter), with Windows as the primary target.
 - **Market scope:** Spot-oriented workflows.

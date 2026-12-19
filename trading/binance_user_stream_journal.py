@@ -48,8 +48,8 @@ class BinanceUserStreamJournal:
         }
         return hashlib.sha256(cls._canonical(body)).hexdigest()
 
-    def read_verified(self) -> List[Dict[str, Any]]:
-        """Return verified event payloads; never skip or repair corrupt records."""
+    def read_verified_records(self) -> List[Dict[str, Any]]:
+        """Return full verified chain records for durable recovery checkpoints."""
         with self._lock:
             if not self.path.exists():
                 return []
@@ -66,7 +66,7 @@ class BinanceUserStreamJournal:
             if not raw.endswith(b"\n"):
                 raise JournalIntegrityError("Journal ends with an incomplete record")
 
-            events: List[Dict[str, Any]] = []
+            records: List[Dict[str, Any]] = []
             previous_hash = "0" * 64
             expected_seq = 1
             for line_number, line in enumerate(raw.splitlines(), start=1):
@@ -95,10 +95,14 @@ class BinanceUserStreamJournal:
                     raise JournalIntegrityError(
                         f"Journal integrity check failed at record {line_number}"
                     )
-                events.append(event)
+                records.append(record)
                 previous_hash = expected_hash
                 expected_seq += 1
-            return events
+            return records
+
+    def read_verified(self) -> List[Dict[str, Any]]:
+        """Return verified event payloads; never skip or repair corrupt records."""
+        return [record["event"] for record in self.read_verified_records()]
 
     def append(self, event: Dict[str, Any]) -> Tuple[int, str]:
         """Durably append one event and fsync before returning its sequence/hash."""

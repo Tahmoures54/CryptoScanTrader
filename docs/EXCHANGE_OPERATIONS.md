@@ -215,6 +215,53 @@ Remove-Item Env:CRYPTOSCAN_BINANCE_PRODUCTION_API_SECRET
 ```
 
 A successful preflight proves only read access and the reported account
-permissions. Production order placement, OCO protection, user-stream
-reconciliation, partial-fill handling, restart recovery, and risk limits remain
-blocked pending separate implementation and external validation.
+permissions. Production order placement remains blocked pending external Testnet lifecycle
+evidence and independent safety review. The code now contains separate,
+exact-host-guarded Production Spot OCO create/cancel adapter methods and the
+Trader selects Production-specific OCO methods when configured for Production.
+This adapter work is not evidence of live-order safety: the normal configuration
+validator and GUI still refuse Production trading, and no Production order has
+been submitted or validated by this project.
+
+
+## Operator recovery workflow in the desktop app
+
+When a Binance Spot stream disconnects, an account order/list event arrives, or
+the application restarts with a journal newer than its last acknowledged
+checkpoint, the bot enters a recovery lock. New entries remain disabled.
+
+1. Open the Trading Bot panel and select **Connect Recovery Monitor**. This
+   starts only the authenticated User Data Stream; it does not start the trading
+   loop or submit/cancel/modify orders.
+2. Wait until the status shows the stream connected.
+3. Select **Inspect Exchange Recovery**. The report queries balances, open
+   orders, recent order history and native OCO list/child states.
+4. If the report contains any error, unknown order, missing OCO, identity
+   mismatch, partial fill, filled child with a live sibling, or unavailable
+   snapshot, do not acknowledge it. Investigate directly in the Binance account.
+5. Only when the report is complete and error-free, personally compare the
+   exchange account and report. The operator acknowledgement requires an
+   identity, written notes and the exact confirmation phrase shown in the app.
+   The report hash and journal checkpoint are saved to the local recovery audit.
+6. A later event or application restart creates a new reconciliation requirement.
+   Reconnecting alone never clears the lock.
+
+The journal is append-only and hash chained. Acknowledgement checkpoints only
+the exact verified prefix; a later journal event cannot be hidden by an earlier
+review. The recovery action is an explicit operator decision, not an automatic
+claim that balances belong to this bot.
+
+## Binance Spot quote exposure limits
+
+The Bot Settings panel exposes two additional ceilings:
+
+- max_order_quote: maximum estimated quote value for one new Binance Spot entry
+  (default 50 quote units).
+- max_total_exposure_quote: maximum combined estimated quote exposure across
+  tracked positions, pending entries and the new entry (default 150 quote units).
+
+Every Binance entry also checks the configured symbol allowlist and current
+free quote-currency balance, including the configured fee reserve. If price,
+balance, position or pending exposure cannot be valued safely, the entry is
+refused. These are conservative client-side controls, not a guarantee against
+market gaps, exchange outages or losses beyond the configured estimates.
