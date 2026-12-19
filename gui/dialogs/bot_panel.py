@@ -1465,6 +1465,8 @@ class BotSettingsWindow(BaseDialog):
         ("Stop Loss %",      "stop_loss_pct",   2.0),
         ("Take Profit %",    "take_profit_pct", 4.0),
         ("Max daily loss %", "max_daily_loss",  10.0),
+        ("Max order quote amount", "max_order_quote", 50.0),
+        ("Max total exposure quote", "max_total_exposure_quote", 150.0),
     ]
 
     def __init__(self, parent: tk.Widget, panel: TradingBotPanel):
@@ -1570,7 +1572,7 @@ class BotSettingsWindow(BaseDialog):
         ).grid(row=next_row + 1, column=1, sticky="w", padx=T.PAD_SM, pady=T.PAD_XS)
         tk.Label(
             rf,
-            text="Fixed mode uses the amount above. Risk % mode sizes the position from the configured stop distance.",
+            text="Fixed mode uses the amount above. Risk % mode sizes from stop distance. Binance entries are also capped by max order quote, total exposure and free balance.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=430, justify="left",
         ).grid(row=next_row + 2, column=0, columnspan=2, sticky="w", pady=(T.PAD_XS, 0))
@@ -1679,6 +1681,12 @@ class BotSettingsWindow(BaseDialog):
             return
         if self.config.fixed_position_quote <= 0:
             messagebox.showerror("Validation Error", "Fixed position amount must be greater than zero.", parent=self)
+            return
+        if self._risk_vars["max_order_quote"].get() <= 0:
+            messagebox.showerror("Validation Error", "Maximum order quote amount must be greater than zero.", parent=self)
+            return
+        if self._risk_vars["max_total_exposure_quote"].get() <= 0:
+            messagebox.showerror("Validation Error", "Maximum total quote exposure must be greater than zero.", parent=self)
             return
 
         for key, var in self._risk_vars.items():
