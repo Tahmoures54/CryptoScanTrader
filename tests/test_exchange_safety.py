@@ -712,3 +712,17 @@ def test_binance_oco_cancellation_is_not_retried_after_http_error(error):
     assert exchange.request.call_args.args[:3] == (
         "orderList", "private", "DELETE"
     )
+
+
+def test_generic_binance_order_cancellation_refuses_direct_production_adapter_use():
+    exchange = SimpleNamespace(cancel_order=Mock())
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="Direct Binance Production order cancellation is disabled"):
+        client.cancel_order("BTC/USDT", "production-order-1")
+
+    exchange.cancel_order.assert_not_called()
+    client.resolve_symbol.assert_not_called()
