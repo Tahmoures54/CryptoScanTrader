@@ -705,7 +705,10 @@ class TradingBot:
         """Install and durably record exchange-side protection before normal operation."""
         if str(getattr(self.config, "exchange", "")).lower() != "binance":
             return
-        is_testnet = bool(getattr(self.config, "testnet", False))
+        # Legacy test doubles/config snapshots without an explicit environment
+        # retain the historical Testnet-only OCO default. Production requires
+        # the explicit testnet=False field from a validated BotConfig.
+        is_testnet = bool(getattr(self.config, "testnet", True))
         installer_name = (
             "place_protective_oco"
             if is_testnet else "place_production_protective_oco"
@@ -2394,7 +2397,9 @@ class TradingBot:
         )
         protection_id = pos.get("protection_order_list_id")
         if protection_id:
-            is_testnet = bool(getattr(self.config, "testnet", False))
+            # Match the protection-install path: missing legacy environment
+            # metadata must never be interpreted as Production.
+            is_testnet = bool(getattr(self.config, "testnet", True))
             cancel_method = (
                 "cancel_protective_oco"
                 if is_testnet else "cancel_production_protective_oco"
