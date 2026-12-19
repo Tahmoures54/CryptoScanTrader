@@ -2103,8 +2103,8 @@ class TradingBot:
             raise ValueError("Account equity is not finite and positive.")
         return equity
 
-    def emergency_stop_trading(self, reason: str = "operator") -> None:
-        """Persistently block new entries while keeping position exits enabled."""
+    def emergency_stop_trading(self, reason: str = "operator") -> bool:
+        """Persistently block entries; halt the loop if the stop cannot be saved."""
         with self._order_submission_lock:
             with self.lock:
                 self.emergency_stop = True
@@ -2112,11 +2112,28 @@ class TradingBot:
                 for key, order in list(self.pending_orders.items()):
                     if order.get("expires_at") is not None:
                         self.pending_orders.pop(key, None)
-                self._persist_state()
+                persisted = bool(self._persist_state())
+                if not persisted:
+                    # If the stop cannot be durably recorded, do not continue
+                    # automated management under a state that may disappear
+                    # after a process crash. Existing exchange orders remain
+                    # untouched and require manual exchange inspection.
+                    self.recovery_required = True
+                    self.running = False
+                    stop_event = getattr(self, "_stop_event", None)
+                    if stop_event is not None:
+                        stop_event.set()
+        if not persisted:
+            logger.critical(
+                "EMERGENCY STOP is active in memory but could not be persisted. "
+                "Trading loop halted; inspect exchange orders manually before any restart."
+            )
+            return False
         logger.critical(
             "EMERGENCY STOP active (%s). New entries are disabled; existing positions remain managed.",
             self.emergency_stop_reason,
         )
+        return True
 
     def reset_emergency_stop(self) -> None:
         """Explicit operator reset; unresolved exchange state cannot be bypassed."""
@@ -2124,9 +2141,20 @@ class TradingBot:
             with self.lock:
                 if self.recovery_required:
                     raise RuntimeError("Cannot reset emergency stop while exchange recovery is required.")
+                previous_stop = bool(getattr(self, "emergency_stop", False))
+                previous_reason = str(getattr(self, "emergency_stop_reason", ""))
                 self.emergency_stop = False
                 self.emergency_stop_reason = ""
-                self._persist_state()
+                if not self._persist_state():
+                    # Never show an unlocked state in memory when the cleared
+                    # state could not be durably committed. Keep entries locked.
+                    self.emergency_stop = True
+                    self.emergency_stop_reason = previous_reason or "reset_persistence_failed"
+                    self.recovery_required = True
+                    raise RuntimeError(
+                        "Emergency-stop reset could not be persisted. The stop remains active "
+                        "and exchange recovery is required."
+                    )
 
     def _check_daily_drawdown(self) -> bool:
         if getattr(self, "emergency_stop", False):

@@ -85,9 +85,11 @@ A green CI run is necessary for code changes but is not sufficient to close any 
 
 ## 6.1.0 release-hardening workstream
 
-The release work is being consolidated on the dedicated branch
-`release/6.1.0-production-hardening`. Changes are accumulated there and are
-not merged into `main` until the complete review and CI gate pass.
+The initial 6.1.0 hardening branch was squash-merged into `main` as
+`ccc3d9c10c2804f50bd01f1caa0aa5efad48fa49`. A follow-up validation branch,
+`hardening/6.1.0-validation-gates`, contains additional regression coverage
+and operator procedures. This is still a release-candidate validation effort,
+not authorization for real-money trading.
 
 ### Implemented in this workstream so far
 
@@ -124,3 +126,34 @@ only be considered after the Testnet lifecycle evidence and all P0 gates above
 have been independently reviewed. The eventual first live pilot must use an
 operator-controlled account, minimum practical exposure, a restricted API key
 with withdrawals disabled, and an explicit manual activation step.
+
+
+## Post-merge five-gate validation status
+
+The five operator gates and their exact evidence requirements are documented
+in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
+
+- [x] Python CI on the post-merge `main` commit completed successfully (Python
+  3.10, Python 3.11 and full suite).
+- [x] Windows portable package build and frozen self-check completed on the
+  pre-merge release-branch head.
+- [ ] External Binance Spot Testnet order/OCO/partial-fill/cancel/reconnect/
+  restart lifecycle executed by an operator and reviewed.
+- [ ] Exposure accounting independently compared with real Testnet balances,
+  locked amounts, fills and commissions across multiple symbols.
+- [ ] Emergency-stop persistence, reset refusal during recovery, and close-only
+  behavior verified in a controlled Testnet session.
+- [ ] Clean Windows machine startup, GUI labels, legacy configuration
+  migration, logs and user-data paths verified.
+- [ ] Git-history secret scan and credential rotation review completed.
+
+The emergency-stop reset path now fails closed if its cleared state cannot be
+persisted: the stop is restored in memory and exchange recovery is required.
+Regression tests cover successful persistence, failed reset persistence and
+refusal to reset during recovery. Additional tests cover pending-entry aggregate
+exposure and fee reserve calculations.
+
+**Release decision:** do not publish 6.1.0 as production-trading software and do
+not enable Binance Production orders until every unchecked P0 item above has
+operator evidence and independent review. The previous Windows artifact is
+not the final artifact for the squash commit on `main`.

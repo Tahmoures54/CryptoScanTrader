@@ -418,3 +418,42 @@ def test_production_position_protection_routes_to_guarded_production_oco_methods
     bot.exchange.get_protective_oco_status.assert_not_called()
     assert position["protection_status"] == "active"
     assert position["protection_order_list_id"] == "prod-oco-901"
+
+
+def test_binance_entry_risk_counts_pending_entry_exposure_conservatively(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 30.0
+    bot.pending_orders = {
+        "pending-entry": {
+            "symbol": "ETH/USDT",
+            "side": "buy",
+            "requested_qty": 0.2,
+            "requested_quote": 25.0,
+        }
+    }
+    bot.exchange.get_ticker.return_value = {"ask": 100.0, "last": 99.0}
+    bot.exchange.get_balance.return_value = 100.0
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.1)
+    except RuntimeError as exc:
+        assert "Total quote exposure" in str(exc)
+    else:
+        raise AssertionError("Pending buy exposure was omitted from the aggregate cap")
+
+
+def test_binance_entry_risk_reserves_configured_fee_from_free_quote_balance(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 150.0
+    bot.config.trading_fee_pct = 0.1
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+    bot.exchange.get_balance.return_value = 25.01
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.25)
+    except RuntimeError as exc:
+        assert "Insufficient free USDT" in str(exc)
+    else:
+        raise AssertionError("Entry ignored the configured fee reserve")
