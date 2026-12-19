@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -440,6 +441,84 @@ class CCXTClient(ExchangeBase):
     # ------------------------------------------------------------------
     # Trading
     # ------------------------------------------------------------------
+    def _validate_binance_spot_order_constraints(
+        self, symbol: str, side: str, order_type: str, quantity: float,
+        price: Optional[float],
+    ) -> None:
+        """Fail closed on Binance Spot amount and notional market filters."""
+        if self.exchange_id != "binance" or self.futures:
+            return
+        market = self.exchange.market(symbol)
+        if not isinstance(market, dict):
+            raise ValueError("Binance market metadata is unavailable; order refused.")
+
+        limits = market.get("limits") or {}
+        amount_limits = limits.get("amount") or {}
+        cost_limits = limits.get("cost") or {}
+        min_amount = amount_limits.get("min")
+        max_amount = amount_limits.get("max")
+        min_cost = cost_limits.get("min")
+        max_cost = cost_limits.get("max")
+
+        info = market.get("info") or {}
+        filters = info.get("filters") or []
+        market_order = str(order_type).lower() == "market"
+        for item in filters:
+            if not isinstance(item, dict):
+                continue
+            filter_type = str(item.get("filterType") or "").upper()
+            if filter_type in {"LOT_SIZE", "MARKET_LOT_SIZE"}:
+                if filter_type == "MARKET_LOT_SIZE" and not market_order:
+                    continue
+                if item.get("minQty") not in (None, ""):
+                    min_amount = max(float(min_amount or 0), float(item["minQty"]))
+                if item.get("maxQty") not in (None, ""):
+                    candidate = float(item["maxQty"])
+                    max_amount = min(float(max_amount), candidate) if max_amount is not None else candidate
+            elif filter_type in {"MIN_NOTIONAL", "NOTIONAL"}:
+                applies = item.get("applyToMarket", item.get("applyMinToMarket", True))
+                if market_order and applies is False:
+                    continue
+                if item.get("minNotional") not in (None, ""):
+                    min_cost = max(float(min_cost or 0), float(item["minNotional"]))
+                if item.get("maxNotional") not in (None, ""):
+                    candidate = float(item["maxNotional"])
+                    max_cost = min(float(max_cost), candidate) if max_cost is not None else candidate
+
+        if min_amount is not None and quantity < float(min_amount):
+            raise ValueError(f"Order quantity {quantity} is below Binance minimum amount {min_amount}.")
+        if max_amount is not None and quantity > float(max_amount):
+            raise ValueError(f"Order quantity {quantity} exceeds Binance maximum amount {max_amount}.")
+
+        if min_cost is None and max_cost is None:
+            return
+        reference_price = price
+        if reference_price is None or not math.isfinite(float(reference_price)) or float(reference_price) <= 0:
+            ticker = self._call(self.exchange.fetch_ticker, symbol)
+            if not isinstance(ticker, dict):
+                raise ValueError("Cannot verify Binance minimum notional without a valid ticker.")
+            candidates = (
+                (ticker.get("ask"), ticker.get("last"), ticker.get("close"))
+                if side == "buy" else
+                (ticker.get("bid"), ticker.get("last"), ticker.get("close"))
+            )
+            reference_price = next(
+                (float(value) for value in candidates
+                 if value not in (None, "") and math.isfinite(float(value)) and float(value) > 0),
+                None,
+            )
+        if reference_price is None:
+            raise ValueError("Cannot verify Binance minimum notional; order refused.")
+        notional = float(quantity) * float(reference_price)
+        if min_cost is not None and notional < float(min_cost):
+            raise ValueError(
+                f"Order notional {notional:.12g} is below Binance minimum notional {min_cost}."
+            )
+        if max_cost is not None and notional > float(max_cost):
+            raise ValueError(
+                f"Order notional {notional:.12g} exceeds Binance maximum notional {max_cost}."
+            )
+
     def place_order(
         self,
         symbol: str,
@@ -471,18 +550,31 @@ class CCXTClient(ExchangeBase):
 
         params = self._ensure_recv_window(params)
 
-        # Quantity precision
+        # Precision failures must never fall through to an unrounded live order.
         try:
-            quantity = float(self.exchange.amount_to_precision(formatted, float(quantity)))
-        except Exception as e:
-            logger.debug("Could not use amount_to_precision: %s", e)
+            requested_quantity = float(quantity)
+            if not math.isfinite(requested_quantity) or requested_quantity <= 0:
+                raise ValueError("Order quantity must be a positive finite number.")
+            quantity = float(self.exchange.amount_to_precision(formatted, requested_quantity))
+        except Exception as exc:
+            raise ValueError("Could not safely apply exchange amount precision; order refused.") from exc
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise ValueError("Rounded order quantity is not positive and finite; order refused.")
 
-        # Price precision
         if price is not None:
             try:
-                price = float(self.exchange.price_to_precision(formatted, float(price)))
-            except Exception as e:
-                logger.debug("Could not use price_to_precision: %s", e)
+                requested_price = float(price)
+                if not math.isfinite(requested_price) or requested_price <= 0:
+                    raise ValueError("Order price must be a positive finite number.")
+                price = float(self.exchange.price_to_precision(formatted, requested_price))
+            except Exception as exc:
+                raise ValueError("Could not safely apply exchange price precision; order refused.") from exc
+            if not math.isfinite(price) or price <= 0:
+                raise ValueError("Rounded order price is not positive and finite; order refused.")
+
+        self._validate_binance_spot_order_constraints(
+            formatted, side_l, type_l, quantity, price
+        )
 
         # Market buy requires price on many exchanges
         if type_l == "market" and side_l == "buy":
