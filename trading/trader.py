@@ -627,7 +627,8 @@ class TradingBot:
                     )
                 if getattr(self, "emergency_stop", False):
                     raise RuntimeError("Emergency stop is active; new entries are disabled.")
-                self._validate_open_order_limit()
+                if str(getattr(self.config, "exchange", "")).strip().lower() == "binance":
+                    self._validate_open_order_limit()
                 if symbol in self.positions:
                     raise RuntimeError(f"An open position already exists for {symbol}.")
                 same_symbol_confirmations = [
