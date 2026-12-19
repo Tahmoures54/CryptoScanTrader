@@ -99,14 +99,17 @@ not merged into `main` until the complete review and CI gate pass.
 
 ### Remaining release gates
 
-- [ ] Integrate the Production signed User Data Stream with the trader lifecycle and durable journal, while keeping events as evidence only.
-- [ ] Add gap detection, stream freshness checks and REST reconciliation for orders, OCO lists, fills, balances and external/manual activity.
+- [x] Integrate the signed Binance Spot User Data Stream transport into the trader lifecycle for Testnet and the currently blocked Production configuration; events remain evidence only.
+- [x] Add authenticated connection timestamps, disconnect locks, durable journal checkpoints and an explicit audited recovery acknowledgement path.
+- [x] Add a monitor-only recovery stream action and operator acknowledgement controls to the GUI.
+- [x] Add REST recovery inspection of orders, OCO lists, fills, balances and external/manual activity; unknown and partial-fill states remain blocking.
 - [ ] Complete Testnet end-to-end entry, partial-fill, OCO, cancel/replace, reconnect and restart scenarios using a dedicated operator account; capture sanitized evidence.
 - [ ] Prove that every unknown/ambiguous order state blocks new entries and that no automatic restart or reconnect clears recovery.
-- [ ] Verify quote exposure accounting for all pending orders, partial fills, locked balances, commissions and multiple symbols.
+- [ ] Independently verify quote exposure accounting for all pending orders, partial fills, locked balances, commissions and multiple symbols against live Testnet responses.
 - [ ] Audit stop-loss protection after partial entry fills and every OCO child state transition.
 - [ ] Verify emergency-stop behavior, persistence, reset authorization and close-only behavior under failures.
-- [ ] Complete GUI status and operator recovery visibility, including explicit Testnet/Production labels and no accidental environment switching.
+- [x] Add GUI visibility and explicit operator recovery actions; Production order execution remains visibly blocked.
+- [ ] Complete clean-machine GUI review, including explicit Testnet/Production labels and no accidental environment switching.
 - [ ] Run the full CI matrix and Windows package build from the exact release commit.
 - [ ] Verify clean-machine startup, configuration migration, logs, local state files, credential handling and package hash.
 - [ ] Complete independent review of secrets/history and security-sensitive changes.
