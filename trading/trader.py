@@ -360,7 +360,9 @@ class TradingBot:
             if journal_integrity_failed or len(journal_records) > self.binance_user_stream_journal_ack_seq:
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
                 self.binance_user_stream_state["last_error"] = (
-                    self.binance_user_stream_state.get("last_error")
+                    "durable_event_journal_integrity_or_checkpoint_failure"
+                    if journal_integrity_failed
+                    else self.binance_user_stream_state.get("last_error")
                     or "startup_requires_exchange_reconciliation_after_user_stream_journal"
                 )
             if self.recovery_required:
@@ -1947,29 +1949,55 @@ class TradingBot:
             "journal_ack_seq": latest_seq,
             "journal_ack_hash": latest_hash,
             "report_complete": True,
-            "trading_unlocked": True,
+            "acknowledgement_status": "approved_pending_persistence",
+            "trading_unlocked": False,
         }
         audit_file = self.state_file.with_name("trading_recovery_audit.jsonl")
-        try:
-            audit_file.parent.mkdir(parents=True, exist_ok=True)
+
+        def append_audit(item: Dict[str, Any]) -> None:
             with audit_file.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
+
+        try:
+            audit_file.parent.mkdir(parents=True, exist_ok=True)
+            append_audit(record)
         except OSError as exc:
             raise RuntimeError(f"Could not persist recovery acknowledgement audit: {exc}") from exc
 
         with self.lock:
+            previous_ack_seq = int(getattr(self, "binance_user_stream_journal_ack_seq", 0))
+            previous_ack_hash = str(getattr(self, "binance_user_stream_journal_ack_hash", ""))
             self.binance_user_stream_journal_ack_seq = latest_seq
             self.binance_user_stream_journal_ack_hash = latest_hash
             self.binance_user_stream_state["needs_rest_reconciliation"] = False
             self.recovery_required = False
             if not self._persist_state():
+                self.binance_user_stream_journal_ack_seq = previous_ack_seq
+                self.binance_user_stream_journal_ack_hash = previous_ack_hash
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
                 self.recovery_required = True
                 raise RuntimeError("Recovery acknowledgement could not be durably persisted; trading remains blocked.")
+
+            committed_record = {
+                **record,
+                "acknowledgement_status": "committed",
+                "trading_unlocked": True,
+            }
+            try:
+                append_audit(committed_record)
+            except OSError as exc:
+                self.binance_user_stream_journal_ack_seq = previous_ack_seq
+                self.binance_user_stream_journal_ack_hash = previous_ack_hash
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
+                self.recovery_required = True
+                self._persist_state()
+                raise RuntimeError(
+                    f"Recovery audit commit failed; trading was re-locked: {exc}"
+                ) from exc
         logger.warning("Recovery acknowledged by %s after explicit exchange review.", operator)
-        return {"audit_file": str(audit_file), **record}
+        return {"audit_file": str(audit_file), **committed_record}
 
     # ──────────────────────────────────────────────────────────────────
     # Main Loop
