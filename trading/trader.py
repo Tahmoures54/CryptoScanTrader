@@ -345,6 +345,7 @@ class TradingBot:
             self.binance_user_stream_state["connected"] = False
             if was_connected:
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.binance_user_stream_state["connected_at"] = None
             if self.daily_start_equity is not None and (
                 not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
             ):
@@ -981,6 +982,7 @@ class TradingBot:
         ):
             raise RuntimeError("User Data Stream integration supports Binance Spot only.")
         self.binance_user_stream_state["connected"] = True
+        self.binance_user_stream_state["connected_at"] = datetime.now().isoformat()
         self.binance_user_stream_state["last_error"] = None
         # A socket reconnect proves transport authentication only. It cannot
         # establish what happened in the account while events were missed:
@@ -1762,10 +1764,14 @@ class TradingBot:
         stream_gap_reconciled = bool(
             self.binance_user_stream_state.get("needs_rest_reconciliation")
             and self.binance_user_stream_state.get("connected")
+            and self.binance_user_stream_state.get("connected_at")
         )
         if (
             self.binance_user_stream_state.get("needs_rest_reconciliation")
-            and not self.binance_user_stream_state.get("connected")
+            and not (
+                self.binance_user_stream_state.get("connected")
+                and self.binance_user_stream_state.get("connected_at")
+            )
         ):
             errors.append(
                 "Binance user-stream gap cannot be acknowledged until an authenticated "
@@ -1903,7 +1909,7 @@ class TradingBot:
             raise RuntimeError("A complete, error-free exchange recovery inspection is required.")
         stream_state = getattr(self, "binance_user_stream_state", {}) or {}
         if str(getattr(self.config, "exchange", "")).lower() == "binance":
-            if not stream_state.get("connected"):
+            if not stream_state.get("connected") or not stream_state.get("connected_at"):
                 raise RuntimeError("Authenticated Binance Spot User Data Stream must be connected.")
         if stream_state.get("last_event_time") != report.get("stream_last_event_time"):
             raise RuntimeError("A new stream event arrived after the recovery snapshot; inspect again.")
