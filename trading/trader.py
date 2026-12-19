@@ -845,6 +845,32 @@ class TradingBot:
     # Lifecycle
     # ──────────────────────────────────────────────────────────────────
 
+    def start_recovery_monitor(self) -> bool:
+        """Start only the authenticated Binance Spot stream while recovery remains locked."""
+        with self.lock:
+            if str(getattr(self.config, "exchange", "")).lower() != "binance":
+                raise RuntimeError("Recovery stream monitoring is available for Binance Spot only.")
+            if bool(getattr(self.config, "futures", False)):
+                raise RuntimeError("Binance Futures recovery monitoring is disabled.")
+            if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
+                raise RuntimeError("Binance Spot API credentials are required for recovery monitoring.")
+            if self._binance_user_stream_client is None:
+                stream_class = (
+                    BinanceSpotTestnetUserStream
+                    if bool(getattr(self.config, "testnet", False))
+                    else BinanceSpotProductionUserStream
+                )
+                self._binance_user_stream_client = stream_class(
+                    api_key=self.config.api_key,
+                    api_secret=self.config.api_secret,
+                    on_event=self.handle_binance_user_stream_event,
+                    on_connected=self.mark_binance_user_stream_connected,
+                    on_disconnected=self.mark_binance_user_stream_disconnected,
+                )
+            client = self._binance_user_stream_client
+        client.start()
+        return True
+
     def start(self) -> None:
         with self.lock:
             if self.recovery_required:
