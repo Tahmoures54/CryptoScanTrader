@@ -830,6 +830,99 @@ class CCXTClient(ExchangeBase):
             raise RuntimeError("Binance openOrderList returned an unexpected response.")
         return raw
 
+    def _require_binance_spot_production(self) -> None:
+        """Require the exact Binance Spot Production REST host for OCO mutations."""
+        self._require_binance_spot_production_readonly()
+
+    def place_production_protective_oco(
+        self,
+        symbol: str,
+        quantity: float,
+        stop_price: float,
+        take_profit_price: float,
+        client_order_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Submit one native Binance Spot Production OCO list.
+
+        This low-level adapter is deliberately separate from the Testnet method.
+        The trader/configuration layer still blocks Production execution until
+        end-to-end Testnet and independent safety gates have passed.
+        """
+        self._require_binance_spot_production()
+        formatted = self.resolve_symbol(symbol)
+        market = self.exchange.market(formatted)
+        market_id = str(market.get("id") or "")
+        if not market_id:
+            raise RuntimeError(f"Binance market ID is unavailable for {formatted}.")
+
+        qty = float(self.exchange.amount_to_precision(formatted, float(quantity)))
+        stop = float(self.exchange.price_to_precision(formatted, float(stop_price)))
+        take = float(self.exchange.price_to_precision(formatted, float(take_profit_price)))
+        ticker = self._call(self.exchange.fetch_ticker, formatted)
+        last = float(ticker.get("last") or ticker.get("close") or 0)
+        if qty <= 0 or stop <= 0 or take <= 0 or last <= 0:
+            raise ValueError("OCO quantity and prices must be positive and ticker price available.")
+        if not stop < last < take:
+            raise ValueError(
+                f"Invalid SELL OCO prices: require stop-loss < last price < take-profit "
+                f"(got {stop} < {last} < {take})."
+            )
+
+        params: Dict[str, Any] = {
+            "symbol": market_id,
+            "side": "SELL",
+            "quantity": self.exchange.amount_to_precision(formatted, qty),
+            "aboveType": "LIMIT_MAKER",
+            "abovePrice": self.exchange.price_to_precision(formatted, take),
+            "belowType": "STOP_LOSS",
+            "belowStopPrice": self.exchange.price_to_precision(formatted, stop),
+            "newOrderRespType": "RESULT",
+        }
+        if client_order_id:
+            params["listClientOrderId"] = str(client_order_id)[:36]
+
+        # A lost response is ambiguous. Never retry a Production order-list create.
+        raw = self.exchange.request("orderList/oco", "private", "POST", params)
+        if not isinstance(raw, dict) or raw.get("orderListId") is None:
+            raise RuntimeError(
+                "Binance Production OCO response did not contain orderListId; reconciliation required."
+            )
+        return {
+            "order_list_id": str(raw["orderListId"]),
+            "client_order_id": raw.get("listClientOrderId"),
+            "symbol": formatted,
+            "status": raw.get("listOrderStatus") or raw.get("listStatusType") or "UNKNOWN",
+            "orders": raw.get("orders") or [],
+            "raw": raw,
+        }
+
+    def cancel_production_protective_oco(
+        self, symbol: str, order_list_id: str
+    ) -> Dict[str, Any]:
+        """Cancel one Production OCO list once; callers must verify terminal child states."""
+        self._require_binance_spot_production()
+        formatted = self.resolve_symbol(symbol)
+        market_id = str(self.exchange.market(formatted).get("id") or "")
+        if not market_id or not str(order_list_id).strip():
+            raise ValueError("A valid Binance market and order-list ID are required.")
+        try:
+            numeric_list_id = int(order_list_id)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Binance order-list ID must be an integer.") from exc
+        if numeric_list_id < 0:
+            raise ValueError("Binance order-list ID must be non-negative.")
+        # Do not retry an ambiguous cancellation request.
+        raw = self.exchange.request(
+            "orderList", "private", "DELETE",
+            {"symbol": market_id, "orderListId": numeric_list_id},
+        )
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                "Binance Production OCO cancellation response is ambiguous; reconciliation required."
+            )
+        return {"order_list_id": str(numeric_list_id), "raw": raw}
+
     def get_production_protective_oco_status_readonly(
         self, symbol: str, order_list_id: str
     ) -> Dict[str, Any]:
