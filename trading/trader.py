@@ -496,9 +496,9 @@ class TradingBot:
             self._require_bot_access()
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
+        entry_risk: Dict[str, float] = {}
         with self.lock:
             if side.lower() == "buy":
-                entry_risk = self._validate_entry_quote_risk(symbol, quantity)
                 if self.recovery_required:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if (
@@ -548,6 +548,7 @@ class TradingBot:
                     raise RuntimeError(
                         f"Maximum open-position limit reached ({maximum}); entry rejected."
                     )
+                entry_risk = self._validate_entry_quote_risk(symbol, quantity)
             self.pending_orders[intent_key] = {
                 "symbol": symbol,
                 "side": side,
