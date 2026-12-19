@@ -839,10 +839,8 @@ class TradingBotPanel:
             stream = status.get("binance_user_stream") or {}
             monitor_available = (
                 recovery_active
-                and exchange_is_binance := (
-                    str(getattr(self.config, "exchange", "simulator") or "simulator").lower()
-                    == "binance"
-                )
+                and str(getattr(self.config, "exchange", "simulator") or "simulator").lower()
+                == "binance"
                 and not bool(stream.get("connected"))
             )
             self._recovery_monitor_btn.config(
