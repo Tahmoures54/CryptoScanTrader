@@ -114,6 +114,8 @@ class BotConfig:
     stop_loss_percent:     float = 2.0
     take_profit_percent:   float = 5.0
     max_drawdown_percent:  float = 10.0
+    max_order_quote:       float = 50.0
+    max_total_exposure_quote: float = 150.0
 
     # Smart Stop Management
     trailing_stop:           bool  = True
@@ -479,6 +481,8 @@ def validate_config(config: BotConfig) -> List[str]:
     finite_number("stop_loss_percent", 0.01, 50.0)
     finite_number("take_profit_percent", 0.01, 500.0)
     finite_number("max_drawdown_percent", 0.01, 100.0)
+    finite_number("max_order_quote", 1.0, 1_000_000.0)
+    finite_number("max_total_exposure_quote", 1.0, 10_000_000.0)
     finite_number("fixed_position_quote", 0.01, 1_000_000.0)
     finite_number("min_signal_strength", 0.0, 1.0)
 
