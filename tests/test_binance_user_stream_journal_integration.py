@@ -117,3 +117,92 @@ def test_production_user_stream_rejects_non_binance_or_futures_callbacks(tmp_pat
         bot.handle_binance_user_stream_event(
             {"e": "balanceUpdate", "E": 1700000000200, "a": "USDT", "d": "2"}
         )
+
+
+
+def test_recovery_requires_connected_stream_and_clean_rest_snapshot_then_explicit_ack(tmp_path):
+    bot = _bot(tmp_path)
+    bot.recovery_required = True
+    bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["needs_rest_reconciliation"] = True
+    bot.exchange = SimpleNamespace(
+        get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
+        get_open_orders=lambda: [],
+        get_open_protective_ocos=lambda: [],
+    )
+    bot.binance_user_stream_journal.append(
+        {"e": "balanceUpdate", "E": 1700000000300, "a": "USDT", "d": "1"}
+    )
+
+    report = bot.inspect_recovery()
+
+    assert report["complete"] is True
+    assert report["stream_gap_reconciled_by_rest_snapshot"] is True
+    with pytest.raises(ValueError, match="confirmation phrase"):
+        bot.acknowledge_recovery("operator", "checked account", "yes")
+
+    result = bot.acknowledge_recovery(
+        "operator",
+        "Compared balances, open orders and recent order history with the Binance account.",
+        "I HAVE VERIFIED THE EXCHANGE STATE",
+    )
+
+    assert result["trading_unlocked"] is True
+    assert bot.recovery_required is False
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is False
+    assert bot.binance_user_stream_journal_ack_seq == 1
+    assert bot.binance_user_stream_journal_ack_hash == report["journal_latest_hash"]
+
+
+def test_recovery_ack_refuses_journal_changes_after_rest_snapshot(tmp_path):
+    bot = _bot(tmp_path)
+    bot.recovery_required = True
+    bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["needs_rest_reconciliation"] = True
+    bot.exchange = SimpleNamespace(
+        get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
+        get_open_orders=lambda: [],
+        get_open_protective_ocos=lambda: [],
+    )
+    bot.binance_user_stream_journal.append(
+        {"e": "balanceUpdate", "E": 1700000000400, "a": "USDT", "d": "1"}
+    )
+    report = bot.inspect_recovery()
+    assert report["complete"] is True
+
+    bot.binance_user_stream_journal.append(
+        {"e": "balanceUpdate", "E": 1700000000500, "a": "USDT", "d": "2"}
+    )
+
+    with pytest.raises(RuntimeError, match="journal changed"):
+        bot.acknowledge_recovery(
+            "operator", "checked", "I HAVE VERIFIED THE EXCHANGE STATE"
+        )
+    assert bot.recovery_required is True
+
+
+def test_restart_after_acknowledged_journal_still_requires_fresh_stream_reconciliation(tmp_path):
+    bot = _bot(tmp_path)
+    bot.recovery_required = True
+    bot.binance_user_stream_state["connected"] = True
+    bot.binance_user_stream_state["needs_rest_reconciliation"] = True
+    bot.exchange = SimpleNamespace(
+        get_balance_snapshot=lambda: {"free": {}, "used": {}, "total": {}},
+        get_open_orders=lambda: [],
+        get_open_protective_ocos=lambda: [],
+    )
+    bot.binance_user_stream_journal.append(
+        {"e": "balanceUpdate", "E": 1700000000600, "a": "USDT", "d": "1"}
+    )
+    bot.inspect_recovery()
+    bot.acknowledge_recovery(
+        "operator", "verified", "I HAVE VERIFIED THE EXCHANGE STATE"
+    )
+
+    restored = _bot(tmp_path)
+    restored._load_persistent_state()
+
+    assert restored.binance_user_stream_journal_ack_seq == 1
+    assert restored.recovery_required is True
+    assert restored.binance_user_stream_state["connected"] is False
+    assert restored.binance_user_stream_state["needs_rest_reconciliation"] is True
