@@ -103,6 +103,7 @@ not merged into `main` until the complete review and CI gate pass.
 - [x] Add authenticated connection timestamps, disconnect locks, durable journal checkpoints and an explicit audited recovery acknowledgement path.
 - [x] Add a monitor-only recovery stream action and operator acknowledgement controls to the GUI.
 - [x] Add REST recovery inspection of orders, OCO lists, fills, balances and external/manual activity; unknown and partial-fill states remain blocking.
+- [x] Add separate exact-host-guarded Binance Spot Production OCO create/cancel adapter methods and environment-specific Trader routing; Production remains blocked by config/GUI policy.
 - [ ] Complete Testnet end-to-end entry, partial-fill, OCO, cancel/replace, reconnect and restart scenarios using a dedicated operator account; capture sanitized evidence.
 - [ ] Prove that every unknown/ambiguous order state blocks new entries and that no automatic restart or reconnect clears recovery.
 - [ ] Independently verify quote exposure accounting for all pending orders, partial fills, locked balances, commissions and multiple symbols against live Testnet responses.
