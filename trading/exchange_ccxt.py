@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 import time
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
@@ -112,15 +111,18 @@ class CCXTClient(ExchangeBase):
         if password:
             ccxt_options["password"] = password
 
-        # Verbose mode from environment
-        if os.getenv("CCXT_VERBOSE") not in ("0", "false", "False", None):
-            ccxt_options["verbose"] = True
+        # Never enable raw CCXT request logging: signed URLs and API-key
+        # headers can appear in verbose output.
+        ccxt_options["verbose"] = False
 
         # Instantiate the exchange
         try:
             self.exchange = exchange_class(ccxt_options)
         except Exception as e:
-            logger.exception("Failed to instantiate ccxt exchange %s: %s", self.exchange_id, e)
+            logger.error(
+                "Failed to instantiate ccxt exchange %s (%s); details redacted.",
+                self.exchange_id, type(e).__name__,
+            )
             raise
 
         # Sandbox/testnet must be positively enabled. Silently continuing after
@@ -166,7 +168,8 @@ class CCXTClient(ExchangeBase):
                 return
             except Exception as e:
                 logger.warning(
-                    "Failed to load markets (attempt %s/%s): %s", attempt, retries, e
+                    "Failed to load markets (attempt %s/%s; %s); details redacted.",
+                    attempt, retries, type(e).__name__,
                 )
                 time.sleep(backoff * attempt)
         raise RuntimeError(f"Could not load markets for {self.exchange_id}")
@@ -188,7 +191,10 @@ class CCXTClient(ExchangeBase):
                 self.exchange.options["timeDifference"] = self._time_difference
                 logger.debug("Time difference synced: %d ms", self._time_difference)
         except Exception as e:
-            logger.warning("Initial time sync failed: %s – will retry on first request", e)
+            logger.warning(
+                "Initial time sync failed (%s); will retry on first request. Details redacted.",
+                type(e).__name__,
+            )
 
     def _call(
         self,
@@ -207,13 +213,17 @@ class CCXTClient(ExchangeBase):
             try:
                 return fn(*args, **kwargs)
             except self.FATAL_ERRORS as e:
-                logger.error("Fatal error in %s: %s", getattr(fn, "__name__", fn), e)
+                logger.error(
+                    "Fatal exchange call %s failed (%s); details redacted.",
+                    getattr(fn, "__name__", str(fn)), type(e).__name__,
+                )
                 raise
             except Exception as e:
                 last_exc = e
                 logger.warning(
-                    "Attempt %s/%s failed for %s: %s",
-                    attempt, retries, getattr(fn, "__name__", str(fn)), e,
+                    "Attempt %s/%s failed for %s (%s); details redacted.",
+                    attempt, retries, getattr(fn, "__name__", str(fn)),
+                    type(e).__name__,
                 )
                 time.sleep(backoff * attempt)
         # After all retries
@@ -831,7 +841,7 @@ class CCXTClient(ExchangeBase):
                 child_statuses.append({
                     "order_id": normalized_id,
                     "status": "UNKNOWN",
-                    "query_error": str(exc)[:200],
+                    "query_error": type(exc).__name__,
                 })
 
         raw["child_order_statuses"] = child_statuses
@@ -1010,7 +1020,7 @@ class CCXTClient(ExchangeBase):
                 child_statuses.append({
                     "order_id": normalized_id,
                     "status": "UNKNOWN",
-                    "query_error": str(exc)[:200],
+                    "query_error": type(exc).__name__,
                 })
         raw["child_order_statuses"] = child_statuses
         return raw
@@ -1107,7 +1117,7 @@ class CCXTClient(ExchangeBase):
                 # An unavailable history endpoint is not equivalent to an empty
                 # history. Recovery must fail closed rather than hide uncertainty.
                 raise RuntimeError(
-                    f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
+                    f"Closed-order history is unavailable for {self.exchange_id} ({type(exc).__name__}); details redacted."
                 ) from exc
 
         parsed_orders = [self._parse_order(o) for o in (orders or [])]

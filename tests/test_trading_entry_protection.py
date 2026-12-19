@@ -207,3 +207,27 @@ def test_websocket_disconnect_during_oco_keeps_recovery_lock_active(tmp_path, mo
     assert position["protection_order_list_id"] == "oco-during-disconnect"
     assert bot.recovery_required is True
     assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
+def test_oco_exchange_exception_is_sanitized_before_persisting_recovery_state(tmp_path, monkeypatch):
+    bot = _bot(tmp_path, monkeypatch)
+    secret_marker = "LEAKED_SIGNED_QUERY_VALUE"
+    bot.exchange.place_protective_oco.side_effect = RuntimeError(
+        f"signature={secret_marker}"
+    )
+    position = {
+        "quantity": 0.4,
+        "stop_loss": 98.0,
+        "take_profit": 105.0,
+    }
+
+    with pytest.raises(RuntimeError):
+        bot._install_exchange_protection("BTC/USDT", position)
+
+    protection_intents = [
+        item for item in bot.pending_orders.values()
+        if item.get("kind") == "binance_spot_oco"
+    ]
+    assert protection_intents
+    assert protection_intents[0]["error"] == "RuntimeError"
+    assert secret_marker not in str(bot.state_file.read_text(encoding="utf-8"))
