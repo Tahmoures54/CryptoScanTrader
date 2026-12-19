@@ -260,7 +260,8 @@ class BotConfig:
         }
         _float_fields = {
             "risk_per_trade", "stop_loss_percent", "take_profit_percent",
-            "max_drawdown_percent", "trailing_activation_pct",
+            "max_drawdown_percent", "max_order_quote", "max_total_exposure_quote",
+            "trailing_activation_pct",
             "break_even_pct", "fixed_position_quote", "bb_std",
             "min_signal_strength",
             "confirmation_pct", "invalidation_pct", "ai_confidence_weight",
