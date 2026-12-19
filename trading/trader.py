@@ -383,6 +383,16 @@ class TradingBot:
             return {}
         if not self.exchange:
             raise RuntimeError("Exchange is unavailable; entry risk cannot be verified.")
+        configured_symbols = getattr(self.config, "trading_pairs", None)
+        if isinstance(configured_symbols, (list, tuple)) and configured_symbols:
+            normalize_symbol = lambda value: "".join(
+                character for character in str(value or "").upper() if character.isalnum()
+            )
+            allowed_symbols = {normalize_symbol(value) for value in configured_symbols}
+            if normalize_symbol(symbol) not in allowed_symbols:
+                raise RuntimeError(
+                    f"Entry symbol {symbol} is not in the configured Binance Spot allowlist."
+                )
         try:
             requested_qty = float(quantity)
             if not is_valid_number(requested_qty) or requested_qty <= 0:
