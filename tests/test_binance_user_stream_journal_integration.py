@@ -42,6 +42,7 @@ def test_stream_event_is_journaled_before_reducer_accepts_it(tmp_path):
     assert result["accepted"] is True
     assert bot.binance_user_stream_journal.read_verified() == [event]
     assert bot.binance_user_stream_state["last_event_time"] == 1700000000100
+    assert bot.recovery_required is True
 
 
 def test_journal_failure_blocks_reducer_and_sets_recovery_lock(tmp_path, monkeypatch):
@@ -110,6 +111,7 @@ def test_production_user_stream_callbacks_share_durable_journal_and_reducer(tmp_
     assert result["accepted"] is True
     assert bot.binance_user_stream_journal.read_verified() == [payload]
     assert bot.binance_user_stream_state["last_event_time"] == 1700000000200
+    assert bot.recovery_required is True
 
 
 def test_production_user_stream_rejects_non_binance_or_futures_callbacks(tmp_path):
