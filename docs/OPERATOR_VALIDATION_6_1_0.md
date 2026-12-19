@@ -212,3 +212,21 @@ Windows-machine record, and local secret-history scan have been reviewed. CI
 success and a package artifact are necessary but insufficient. Keep the
 Production trading lock in place until every P0 item has independently verified
 evidence and a separate explicit release decision is recorded.
+
+## Open-order capacity with the default cap
+
+`max_open_orders` defaults to 3. Each new entry reserves two slots for the native OCO
+children (`trading/trader.py`, `_validate_open_order_limit`). The check is
+`observed + 2 <= max_open_orders`, where `observed` counts exchange open orders and
+unresolved local buy intents.
+
+With the default cap:
+
+- With no open orders, one entry is accepted.
+- With one protected position (two open OCO children), the next entry is refused,
+  because `2 + 2 = 4 > 3`.
+
+So the default allows one protected position at a time. To hold more, the operator must
+raise `max_open_orders` deliberately and accept the added exposure. Each additional
+position needs two more slots, so the cap must be at least `2 × positions + 2` during an
+entry.
