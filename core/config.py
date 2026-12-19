@@ -61,7 +61,7 @@ def _xo(key: str, enc: str) -> str:
             raise ValueError("XOR key cannot be empty.")
         return "".join(chr(b ^ k[i % len(k)]) for i, b in enumerate(raw))
     except Exception as exc:
-        logger.error("Obfuscation decode failed: %s", exc)
+        logger.error("Obfuscation decode failed (%s); details redacted.", type(exc).__name__)
         return ""
 
 
