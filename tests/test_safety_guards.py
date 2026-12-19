@@ -1669,3 +1669,62 @@ def test_recovery_inspection_flags_symbol_mismatch_for_tracked_open_order(tmp_pa
     assert report["mismatched_open_orders"][0]["reasons"] == ["symbol_mismatch"]
     assert report["untracked_open_orders"] == []
     assert bot.recovery_required is True
+
+
+
+def test_emergency_stop_is_persisted_and_survives_restart(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.emergency_stop_trading("operator_test")
+
+    payload = json.loads(bot.state_file.read_text(encoding="utf-8"))
+    assert payload["emergency_stop"] is True
+    assert payload["emergency_stop_reason"] == "operator_test"
+
+    restored = _stateful_bot(tmp_path)
+    restored._load_persistent_state()
+    assert restored.emergency_stop is True
+    assert restored.emergency_stop_reason == "operator_test"
+
+
+def test_emergency_stop_reset_rolls_back_when_persistence_fails(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.emergency_stop = True
+    bot.emergency_stop_reason = "operator_test"
+    bot._persist_state = Mock(return_value=False)
+
+    with pytest.raises(RuntimeError, match="reset could not be persisted"):
+        bot.reset_emergency_stop()
+
+    assert bot.emergency_stop is True
+    assert bot.emergency_stop_reason == "operator_test"
+    assert bot.recovery_required is True
+
+
+def test_emergency_stop_cannot_be_reset_while_recovery_is_required(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.emergency_stop = True
+    bot.recovery_required = True
+    bot._persist_state = Mock()
+
+    with pytest.raises(RuntimeError, match="exchange recovery is required"):
+        bot.reset_emergency_stop()
+
+    bot._persist_state.assert_not_called()
+    assert bot.emergency_stop is True
+
+
+
+def test_emergency_stop_persistence_failure_halts_automation(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.running = True
+    bot._stop_event = threading.Event()
+    bot._persist_state = Mock(return_value=False)
+
+    persisted = bot.emergency_stop_trading("disk_failure")
+
+    assert persisted is False
+    assert bot.emergency_stop is True
+    assert bot.emergency_stop_reason == "disk_failure"
+    assert bot.recovery_required is True
+    assert bot.running is False
+    assert bot._stop_event.is_set()

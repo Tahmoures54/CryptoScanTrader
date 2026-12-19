@@ -265,3 +265,12 @@ free quote-currency balance, including the configured fee reserve. If price,
 balance, position or pending exposure cannot be valued safely, the entry is
 refused. These are conservative client-side controls, not a guarantee against
 market gaps, exchange outages or losses beyond the configured estimates.
+
+
+## Five-gate operator validation record
+
+Use [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md) for the
+controlled external Testnet lifecycle matrix, exposure/commission comparison,
+emergency-stop checks, clean Windows-machine checklist, and secrets/history
+review. The guide deliberately separates automated mock coverage from actions
+that require the operator's own Testnet account and clean Windows environment.
