@@ -76,7 +76,16 @@ These tests do not simulate Binance's actual matching engine and are not evidenc
 
 ## 6. Windows package
 
-The repository builds a portable ZIP with `scripts/build_windows.ps1` and GitHub Actions. It is not a signed installer. The current-main Windows workflow run is being recorded in the changelog and operator validation record. CI build and frozen self-check do not replace a clean Windows 10/11 machine test.
+The repository builds a portable ZIP with `scripts/build_windows.ps1` and GitHub Actions. It is not a signed installer.
+
+- Python CI: run `50525859415`, all Python 3.10, Python 3.11 and full-suite jobs passed.
+- Windows Portable Package: run `50525859432`, build and frozen self-check passed.
+- Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,290,504 bytes.
+- Artifact ID: `17324639030`.
+- SHA-256: `df33f77d0b3e383b0b7e1349a5bc0d899488cca847f107795ea2ac6d8c0f69ef`.
+- Expiry: 2027-01-18.
+
+CI build and frozen self-check do not replace a clean Windows 10/11 machine test.
 
 ## 7. Remaining operator tasks — release blockers
 
