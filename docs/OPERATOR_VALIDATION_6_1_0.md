@@ -128,12 +128,20 @@ for manually inspecting open exchange orders and protective OCO lists.
 
 ## Gate 4 — Clean Windows machine, configuration migration and package
 
-The GitHub Actions Windows build previously completed its build and frozen
-self-check on the release branch. That artifact was built from the PR head, not
-from the final squash commit on `main`; it is a candidate only. The Windows
-workflow is being configured to run on `main` pushes as well, so after the
-validation PR is merged, wait for the new main-commit build and use that artifact
-for the release package review.
+The GitHub Actions Windows build and frozen self-check have now completed
+successfully on the exact post-merge `main` commit
+`93ea19f9fd65522f2856e8374ba22335444fa82a` (workflow run `50491703991`).
+
+- Artifact: `CryptoScanTrader-6.1.0-Windows-x64`
+- Artifact ID: `17311053064`
+- Size: 86,276,792 bytes
+- GitHub artifact SHA-256 digest: `852f6dbc06b19efa24dead073eb21b5bea0bb4f46c103416e6e6393e6e1babfa`
+
+This confirms the CI build and frozen self-check for the exact `main` commit;
+it does not replace the separate clean Windows 10/11 machine, GUI, config
+migration, credential-handling and data-path checks below. The GitHub Actions
+artifact is temporary and expires on 2027-01-18, so preserve it locally if it
+is needed for later review.
 
 On a separate clean Windows 10/11 x64 machine or clean VM:
 
