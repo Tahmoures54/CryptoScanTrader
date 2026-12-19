@@ -185,3 +185,25 @@ def test_oco_partial_child_fill_is_not_marked_fully_protected(tmp_path, monkeypa
     assert position["protection_status"] == "unknown"
     assert bot.recovery_required is True
     assert position.get("protection_order_list_id") is None
+
+
+def test_websocket_disconnect_during_oco_keeps_recovery_lock_active(tmp_path, monkeypatch):
+    bot = _bot(tmp_path, monkeypatch)
+    oco_response = {
+        "order_list_id": "oco-during-disconnect",
+        "status": "EXECUTING",
+    }
+
+    def disconnect_before_oco_response(**kwargs):
+        bot.mark_binance_user_stream_disconnected("socket_lost_during_oco")
+        return oco_response
+
+    bot.exchange.place_protective_oco.side_effect = disconnect_before_oco_response
+    with patch("trading.trader.log_trade"):
+        bot._open_position("BTC/USDT", "long", {})
+
+    position = bot.positions["BTC/USDT"]
+    assert position["protection_status"] == "active"
+    assert position["protection_order_list_id"] == "oco-during-disconnect"
+    assert bot.recovery_required is True
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
