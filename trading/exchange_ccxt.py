@@ -552,6 +552,13 @@ class CCXTClient(ExchangeBase):
         time_in_force: Optional[str] = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        if self.exchange_id == "binance" and not bool(
+            getattr(self, "_sandbox_enabled", False)
+        ):
+            raise RuntimeError(
+                "Direct Binance Production order submission is disabled; "
+                "use the application safety gate and Binance Spot Testnet."
+            )
         formatted = self.resolve_symbol(symbol)
         side_l = (side or "").lower().strip()
         type_l = (order_type or "").lower().strip()
