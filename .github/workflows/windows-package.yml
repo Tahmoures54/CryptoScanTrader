@@ -21,6 +21,7 @@ on:
       - "docs/**"
       - ".github/workflows/windows-package.yml"
   push:
+    branches: [main]
     tags:
       - "v6.1.0"
   workflow_dispatch:
