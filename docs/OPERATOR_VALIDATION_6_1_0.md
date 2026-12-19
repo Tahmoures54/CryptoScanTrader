@@ -116,8 +116,10 @@ On an isolated Testnet account, verify:
 3. Confirm an existing position remains visible and is not silently discarded.
 4. Stop and restart the app; confirm the emergency-stop state remains active.
 5. Attempt reset while recovery is required; it must be refused.
-6. Simulate a local persistence failure in automated tests; reset must roll back
-   to the active stop and require recovery.
+6. Simulate a local persistence failure in automated tests. A failed reset must
+   roll back to the active stop and require recovery. If activation itself cannot
+   be persisted, the trading loop must halt and the operator must inspect all
+   exchange orders manually before any restart.
 7. Only after an independently verified, error-free recovery report, perform
    the explicit operator reset and confirm the persisted state is cleared.
 
