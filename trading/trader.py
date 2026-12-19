@@ -42,6 +42,7 @@ from .binance_user_stream import (
     new_user_stream_state,
 )
 from .binance_user_stream_transport import BinanceSpotTestnetUserStream
+from .binance_spot_production_user_stream import BinanceSpotProductionUserStream
 from .utils import (
     calculate_position_size,
     calculate_stop_loss,
@@ -150,6 +151,8 @@ class TradingBot:
         self.binance_user_stream_journal = BinanceUserStreamJournal(
             self.state_file.with_name("binance_user_stream_events.jsonl")
         )
+        self.binance_user_stream_journal_ack_seq = 0
+        self.binance_user_stream_journal_ack_hash = ""
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
         self.trade_history  = load_trade_history(self.trade_log_file)
@@ -182,6 +185,13 @@ class TradingBot:
         self._init_exchange()
         if not self.exchange:
             raise RuntimeError("Exchange initialization failed")
+
+        # Every Binance Spot session must establish a fresh account baseline
+        # before entries are allowed. This catches pre-existing manual orders,
+        # balances and OCO lists even when this is a first launch with no local
+        # journal or persisted position state.
+        if str(getattr(self.config, "exchange", "")).strip().lower() == "binance":
+            self.recovery_required = True
 
         # Resolve trading pairs
         self.trading_pairs_resolved: Dict[str, str] = {}
@@ -247,6 +257,12 @@ class TradingBot:
             "binance_user_stream": getattr(
                 self, "binance_user_stream_state", new_user_stream_state()
             ),
+            "binance_user_stream_journal_ack_seq": int(
+                getattr(self, "binance_user_stream_journal_ack_seq", 0)
+            ),
+            "binance_user_stream_journal_ack_hash": str(
+                getattr(self, "binance_user_stream_journal_ack_hash", "")
+            ),
         }
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -263,14 +279,15 @@ class TradingBot:
             return False
 
     def _load_persistent_state(self) -> None:
-        # The journal is evidence, not replay authority. Any prior stream record
-        # means startup must reconcile with Binance before new entries are allowed.
-        journal_requires_reconciliation = False
+        # The journal is evidence, not replay authority. A verified operator
+        # checkpoint acknowledges only the exact chain prefix inspected against
+        # the exchange; any later event requires a new reconciliation.
+        journal_records: List[Dict[str, Any]] = []
+        journal_integrity_failed = False
         try:
-            journal_events = self.binance_user_stream_journal.read_verified()
-            journal_requires_reconciliation = bool(journal_events)
+            journal_records = self.binance_user_stream_journal.read_verified_records()
         except JournalIntegrityError as exc:
-            journal_requires_reconciliation = True
+            journal_integrity_failed = True
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
             self.binance_user_stream_state["last_error"] = (
                 "durable_event_journal_integrity_failure: " + str(exc)[:200]
@@ -281,7 +298,7 @@ class TradingBot:
             )
 
         if not self.state_file.exists():
-            if journal_requires_reconciliation:
+            if journal_records or journal_integrity_failed:
                 self.recovery_required = True
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
             return
@@ -305,6 +322,23 @@ class TradingBot:
             self.emergency_stop = bool(state.get("emergency_stop", False))
             self.emergency_stop_reason = str(state.get("emergency_stop_reason", ""))
             self.daily_risk_date = state.get("daily_risk_date")
+            self.binance_user_stream_journal_ack_seq = int(
+                state.get("binance_user_stream_journal_ack_seq", 0)
+            )
+            self.binance_user_stream_journal_ack_hash = str(
+                state.get("binance_user_stream_journal_ack_hash", "")
+            )
+            if (
+                self.binance_user_stream_journal_ack_seq < 0
+                or self.binance_user_stream_journal_ack_seq > len(journal_records)
+            ):
+                journal_integrity_failed = True
+            elif self.binance_user_stream_journal_ack_seq:
+                acknowledged_record = journal_records[
+                    self.binance_user_stream_journal_ack_seq - 1
+                ]
+                if acknowledged_record.get("event_hash") != self.binance_user_stream_journal_ack_hash:
+                    journal_integrity_failed = True
             baseline = state.get("daily_start_equity")
             self.daily_start_equity = float(baseline) if baseline is not None else None
             stream_state = state.get("binance_user_stream", {})
@@ -318,6 +352,7 @@ class TradingBot:
             self.binance_user_stream_state["connected"] = False
             if was_connected:
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.binance_user_stream_state["connected_at"] = None
             if self.daily_start_equity is not None and (
                 not is_valid_number(self.daily_start_equity) or self.daily_start_equity <= 0
             ):
@@ -326,12 +361,15 @@ class TradingBot:
                 self.positions
                 or self.pending_orders
                 or self.binance_user_stream_state.get("needs_rest_reconciliation")
-                or journal_requires_reconciliation
+                or journal_integrity_failed
+                or len(journal_records) > self.binance_user_stream_journal_ack_seq
             )
-            if journal_requires_reconciliation:
+            if journal_integrity_failed or len(journal_records) > self.binance_user_stream_journal_ack_seq:
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
                 self.binance_user_stream_state["last_error"] = (
-                    self.binance_user_stream_state.get("last_error")
+                    "durable_event_journal_integrity_or_checkpoint_failure"
+                    if journal_integrity_failed
+                    else self.binance_user_stream_state.get("last_error")
                     or "startup_requires_exchange_reconciliation_after_user_stream_journal"
                 )
             if self.recovery_required:
@@ -377,6 +415,134 @@ class TradingBot:
                 symbol, side, quantity, intent
             )
 
+    def _validate_entry_quote_risk(self, symbol: str, quantity: float) -> Dict[str, float]:
+        """Apply conservative Binance Spot quote-exposure and free-balance caps."""
+        if str(getattr(self.config, "exchange", "")).strip().lower() != "binance":
+            return {}
+        if not self.exchange:
+            raise RuntimeError("Exchange is unavailable; entry risk cannot be verified.")
+        quote_currency = str(getattr(self.config, "quote_currency", "USDT")).strip().upper()
+        symbol_parts = str(symbol or "").split("/", 1)
+        if len(symbol_parts) == 2:
+            symbol_quote = symbol_parts[1].split(":", 1)[0].upper()
+        else:
+            normalized_symbol = "".join(
+                character for character in str(symbol or "").upper() if character.isalnum()
+            )
+            symbol_quote = quote_currency if quote_currency and normalized_symbol.endswith(quote_currency) else ""
+        if not quote_currency or symbol_quote != quote_currency:
+            raise RuntimeError(
+                f"Entry symbol {symbol} quote asset does not match configured quote currency {quote_currency}."
+            )
+        configured_symbols = getattr(self.config, "trading_pairs", None)
+        if isinstance(configured_symbols, (list, tuple)) and configured_symbols:
+            normalize_symbol = lambda value: "".join(
+                character for character in str(value or "").upper() if character.isalnum()
+            )
+            allowed_symbols = {normalize_symbol(value) for value in configured_symbols}
+            if normalize_symbol(symbol) not in allowed_symbols:
+                raise RuntimeError(
+                    f"Entry symbol {symbol} is not in the configured Binance Spot allowlist."
+                )
+        try:
+            requested_qty = float(quantity)
+            if not is_valid_number(requested_qty) or requested_qty <= 0:
+                raise ValueError("Entry quantity must be positive and finite.")
+            ticker = self.exchange.get_ticker(symbol)
+            entry_prices = [
+                float(value) for value in (
+                    ticker.get("ask"), ticker.get("last"), ticker.get("close")
+                )
+                if value not in (None, "") and is_valid_number(value) and float(value) > 0
+            ]
+            price = max(entry_prices) if entry_prices else None
+            if price is None:
+                raise ValueError("A valid ask/last price is required for entry risk checks.")
+            requested_quote = requested_qty * price
+            max_order = float(getattr(self.config, "max_order_quote", getattr(self.config, "fixed_position_quote", 50.0)))
+            max_total = float(getattr(
+                self.config, "max_total_exposure_quote",
+                max_order * int(getattr(self.config, "max_open_positions", 3)),
+            ))
+            if not is_valid_number(max_order) or max_order <= 0:
+                raise ValueError("Maximum order quote cap is invalid.")
+            if not is_valid_number(max_total) or max_total <= 0:
+                raise ValueError("Maximum total exposure cap is invalid.")
+            if requested_quote > max_order:
+                raise RuntimeError(
+                    f"Entry quote value {requested_quote:.8f} exceeds per-order cap {max_order:.8f}."
+                )
+
+            exposure = 0.0
+            for held_symbol, position in self.positions.items():
+                held_qty = float(position.get("quantity", 0.0))
+                if not is_valid_number(held_qty) or held_qty <= 0:
+                    raise ValueError(f"Tracked exposure for {held_symbol} cannot be valued safely.")
+                held_ticker = self.exchange.get_ticker(held_symbol)
+                held_prices = [
+                    float(value) for value in (
+                        held_ticker.get("bid"), held_ticker.get("last"),
+                        held_ticker.get("close"),
+                    )
+                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                ]
+                held_price = max(held_prices) if held_prices else None
+                if held_price is None:
+                    raise ValueError(f"Current market value for tracked position {held_symbol} is unavailable.")
+                exposure += held_qty * held_price
+            for pending in self.pending_orders.values():
+                if str(pending.get("side", "")).lower() != "buy":
+                    continue
+                pending_qty = float(pending.get("requested_qty", 0.0))
+                pending_symbol = str(pending.get("symbol") or "")
+                if not is_valid_number(pending_qty) or pending_qty <= 0 or not pending_symbol:
+                    raise ValueError("Pending entry exposure cannot be valued safely.")
+                pending_ticker = self.exchange.get_ticker(pending_symbol)
+                pending_prices = [
+                    float(value) for value in (
+                        pending_ticker.get("ask"), pending_ticker.get("last"),
+                        pending_ticker.get("close"),
+                    )
+                    if value not in (None, "") and is_valid_number(value) and float(value) > 0
+                ]
+                pending_price = max(pending_prices) if pending_prices else None
+                if pending_price is None:
+                    raise ValueError("Pending entry market price is unavailable.")
+                pending_quote = pending_qty * pending_price
+                recorded_quote = pending.get("requested_quote")
+                if recorded_quote is not None:
+                    recorded_quote = float(recorded_quote)
+                    if not is_valid_number(recorded_quote) or recorded_quote < 0:
+                        raise ValueError("Pending entry recorded quote exposure is invalid.")
+                    pending_quote = max(pending_quote, recorded_quote)
+                exposure += pending_quote
+            if exposure + requested_quote > max_total:
+                raise RuntimeError(
+                    f"Total quote exposure {exposure + requested_quote:.8f} exceeds cap {max_total:.8f}."
+                )
+
+            free_quote = float(self.exchange.get_balance(quote_currency))
+            if not is_valid_number(free_quote) or free_quote < 0:
+                raise ValueError("Free quote-currency balance is unavailable or invalid.")
+            fee_rate = float(getattr(self.config, "trading_fee_pct", 0.1)) / 100.0
+            if not is_valid_number(fee_rate) or not 0 <= fee_rate < 1:
+                raise ValueError("Configured trading fee is invalid.")
+            required_quote = requested_quote * (1.0 + fee_rate)
+            if required_quote > free_quote:
+                raise RuntimeError(
+                    f"Insufficient free {quote_currency}: need {required_quote:.8f}, have {free_quote:.8f}."
+                )
+            return {
+                "reference_price": price,
+                "requested_quote": requested_quote,
+                "existing_quote_exposure": exposure,
+                "free_quote_balance": free_quote,
+            }
+        except Exception as exc:
+            if isinstance(exc, (RuntimeError, ValueError)):
+                raise
+            raise RuntimeError("Could not verify Binance entry risk limits; order refused.") from exc
+
     def _submit_order_with_intent_serialized(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
@@ -386,13 +552,14 @@ class TradingBot:
             self._require_bot_access()
         client_order_id = "cs-" + uuid.uuid4().hex[:24]
         intent_key = f"{intent}-intent-{client_order_id}"
+        entry_risk: Dict[str, float] = {}
         with self.lock:
             if side.lower() == "buy":
                 if self.recovery_required:
                     raise RuntimeError("Trading is blocked pending exchange reconciliation.")
                 if (
                     str(getattr(self.config, "exchange", "")).lower() == "binance"
-                    and bool(getattr(self.config, "testnet", False))
+                    and not bool(getattr(self.config, "futures", False))
                     and (
                         not bool(
                             getattr(self, "binance_user_stream_state", {}).get("connected", False)
@@ -437,10 +604,14 @@ class TradingBot:
                     raise RuntimeError(
                         f"Maximum open-position limit reached ({maximum}); entry rejected."
                     )
+                entry_risk = self._validate_entry_quote_risk(symbol, quantity)
             self.pending_orders[intent_key] = {
                 "symbol": symbol,
                 "side": side,
                 "requested_qty": float(quantity),
+                "requested_quote": (
+                    entry_risk.get("requested_quote") if side.lower() == "buy" else None
+                ),
                 "client_order_id": client_order_id,
                 "status": "submitting",
                 "created_at": datetime.now().isoformat(),
@@ -534,7 +705,15 @@ class TradingBot:
         """Install and durably record exchange-side protection before normal operation."""
         if str(getattr(self.config, "exchange", "")).lower() != "binance":
             return
-        installer = getattr(self.exchange, "place_protective_oco", None)
+        # Legacy test doubles/config snapshots without an explicit environment
+        # retain the historical Testnet-only OCO default. Production requires
+        # the explicit testnet=False field from a validated BotConfig.
+        is_testnet = bool(getattr(self.config, "testnet", True))
+        installer_name = (
+            "place_protective_oco"
+            if is_testnet else "place_production_protective_oco"
+        )
+        installer = getattr(self.exchange, installer_name, None)
         if not callable(installer):
             self.recovery_required = True
             position["protection_status"] = "unsupported"
@@ -578,7 +757,11 @@ class TradingBot:
             # An EXECUTING list response alone is not sufficient evidence that
             # both protective child orders are live. Query each child by its
             # exchange ID before marking the position protected.
-            status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+            status_method = (
+                "get_protective_oco_status"
+                if is_testnet else "get_production_protective_oco_status_readonly"
+            )
+            status_reader = getattr(self.exchange, status_method, None)
             if not callable(status_reader):
                 raise RuntimeError("Binance OCO child-order status verification is unavailable.")
             snapshot = status_reader(symbol, str(list_id))
@@ -703,6 +886,34 @@ class TradingBot:
     # Lifecycle
     # ──────────────────────────────────────────────────────────────────
 
+    def start_recovery_monitor(self) -> bool:
+        """Start only the authenticated Binance Spot stream while recovery remains locked."""
+        with self.lock:
+            if not self.recovery_required:
+                raise RuntimeError("Recovery monitor can only start while an exchange recovery lock is active.")
+            if str(getattr(self.config, "exchange", "")).lower() != "binance":
+                raise RuntimeError("Recovery stream monitoring is available for Binance Spot only.")
+            if bool(getattr(self.config, "futures", False)):
+                raise RuntimeError("Binance Futures recovery monitoring is disabled.")
+            if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
+                raise RuntimeError("Binance Spot API credentials are required for recovery monitoring.")
+            if self._binance_user_stream_client is None:
+                stream_class = (
+                    BinanceSpotTestnetUserStream
+                    if bool(getattr(self.config, "testnet", False))
+                    else BinanceSpotProductionUserStream
+                )
+                self._binance_user_stream_client = stream_class(
+                    api_key=self.config.api_key,
+                    api_secret=self.config.api_secret,
+                    on_event=self.handle_binance_user_stream_event,
+                    on_connected=self.mark_binance_user_stream_connected,
+                    on_disconnected=self.mark_binance_user_stream_disconnected,
+                )
+            client = self._binance_user_stream_client
+        client.start()
+        return True
+
     def start(self) -> None:
         with self.lock:
             if self.recovery_required:
@@ -715,15 +926,17 @@ class TradingBot:
             self._require_bot_access()
             self._stop_event.clear()
             self.running = True
-            if (
-                str(getattr(self.config, "exchange", "")).lower() == "binance"
-                and bool(getattr(self.config, "testnet", False))
-            ):
+            if str(getattr(self.config, "exchange", "")).lower() == "binance":
                 if not getattr(self.config, "api_key", "") or not getattr(self.config, "api_secret", ""):
                     self.running = False
-                    raise RuntimeError("Binance Spot Testnet user stream requires API credentials.")
+                    raise RuntimeError("Binance Spot user stream requires API credentials.")
                 if self._binance_user_stream_client is None:
-                    self._binance_user_stream_client = BinanceSpotTestnetUserStream(
+                    stream_class = (
+                        BinanceSpotTestnetUserStream
+                        if bool(getattr(self.config, "testnet", False))
+                        else BinanceSpotProductionUserStream
+                    )
+                    self._binance_user_stream_client = stream_class(
                         api_key=self.config.api_key,
                         api_secret=self.config.api_secret,
                         on_event=self.handle_binance_user_stream_event,
@@ -794,6 +1007,8 @@ class TradingBot:
                 ),
                 "binance_user_stream": {
                     "connected": bool(getattr(self, "binance_user_stream_state", {}).get("connected")),
+                    "connected_at": getattr(self, "binance_user_stream_state", {}).get("connected_at"),
+                    "last_error": getattr(self, "binance_user_stream_state", {}).get("last_error"),
                     "last_event_at": getattr(self, "binance_user_stream_state", {}).get("last_event_at"),
                     "last_disconnect_at": getattr(self, "binance_user_stream_state", {}).get("last_disconnect_at"),
                     "needs_rest_reconciliation": bool(
@@ -805,11 +1020,13 @@ class TradingBot:
 
     def mark_binance_user_stream_connected(self) -> None:
         """Record a transport's successful authenticated subscription callback."""
-        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
-            getattr(self.config, "testnet", False)
+        if (
+            str(getattr(self.config, "exchange", "")).lower() != "binance"
+            or bool(getattr(self.config, "futures", False))
         ):
-            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+            raise RuntimeError("User Data Stream integration supports Binance Spot only.")
         self.binance_user_stream_state["connected"] = True
+        self.binance_user_stream_state["connected_at"] = datetime.now().isoformat()
         self.binance_user_stream_state["last_error"] = None
         # A socket reconnect proves transport authentication only. It cannot
         # establish what happened in the account while events were missed:
@@ -825,16 +1042,18 @@ class TradingBot:
         self.binance_user_stream_state = mark_user_stream_disconnected(
             self.binance_user_stream_state, reason
         )
-        if self.positions or self.pending_orders:
-            self.recovery_required = True
+        # Any authenticated stream gap can hide manual activity or fills,
+        # even when this process currently tracks no positions or intents.
+        self.recovery_required = True
         self._persist_state()
 
     def handle_binance_user_stream_event(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Accept a decoded stream event as evidence, never as a position mutation."""
-        if str(getattr(self.config, "exchange", "")).lower() != "binance" or not bool(
-            getattr(self.config, "testnet", False)
+        if (
+            str(getattr(self.config, "exchange", "")).lower() != "binance"
+            or bool(getattr(self.config, "futures", False))
         ):
-            raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+            raise RuntimeError("User Data Stream integration supports Binance Spot only.")
         # Persist the raw decoded event before it can affect the in-memory reducer.
         # If durable append fails, lock recovery and do not process the event.
         try:
@@ -887,17 +1106,16 @@ class TradingBot:
         event_order_id = str(event.get("i") or "") if isinstance(event, dict) else ""
         event_client_id = str(event.get("c") or "") if isinstance(event, dict) else ""
         event_symbol = str(event.get("s") or "").replace("/", "").upper() if isinstance(event, dict) else ""
-        relevant = (
+        # Every account order/list/balance event can represent external activity
+        # or a fill that changes the account snapshot. Until the automatic REST
+        # reconciler is independently verified, keep entries locked for review.
+        relevant = event_type in {
+            "executionReport", "listStatus", "outboundAccountPosition",
+            "balanceUpdate", "externalLockUpdate",
+        } or bool(
             (order_list_id and order_list_id in tracked_list_ids)
             or event_order_id in pending_order_ids
             or event_client_id in pending_client_ids
-            or (
-                event_type == "listStatus"
-                and any(
-                    str(symbol).replace("/", "").upper() == event_symbol
-                    for symbol in self.positions
-                )
-            )
         )
         if relevant:
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
@@ -1583,15 +1801,41 @@ class TradingBot:
                 f"{len(mismatched_open_orders)} open exchange order(s) have mismatched local identity fields"
             )
 
-        if self.binance_user_stream_state.get("needs_rest_reconciliation"):
-            errors.append(
-                "Binance user-stream gap remains unresolved; a successful socket reconnect "
-                "does not replace explicit REST reconciliation."
+        stream_gap_reconciled = bool(
+            self.binance_user_stream_state.get("needs_rest_reconciliation")
+            and self.binance_user_stream_state.get("connected")
+            and self.binance_user_stream_state.get("connected_at")
+        )
+        if (
+            self.binance_user_stream_state.get("needs_rest_reconciliation")
+            and not (
+                self.binance_user_stream_state.get("connected")
+                and self.binance_user_stream_state.get("connected_at")
             )
+        ):
+            errors.append(
+                "Binance user-stream gap cannot be acknowledged until an authenticated "
+                "stream is connected and a fresh REST reconciliation succeeds."
+            )
+        try:
+            journal_records = self.binance_user_stream_journal.read_verified_records()
+            journal_latest_seq = len(journal_records)
+            journal_latest_hash = (
+                str(journal_records[-1].get("event_hash") or "")
+                if journal_records else ""
+            )
+        except JournalIntegrityError as exc:
+            journal_latest_seq = -1
+            journal_latest_hash = ""
+            errors.append(f"User-stream journal integrity check failed: {str(exc)[:200]}")
 
         report = {
             "checked_at": datetime.now().isoformat(),
             "complete": not errors,
+            "journal_latest_seq": journal_latest_seq,
+            "journal_latest_hash": journal_latest_hash,
+            "stream_last_event_time": self.binance_user_stream_state.get("last_event_time"),
+            "stream_gap_reconciled_by_rest_snapshot": stream_gap_reconciled,
             "recovery_required": True,
             "automatic_clear": False,
             "balances_available": not any(e.startswith("Balance query") for e in errors),
@@ -1689,6 +1933,98 @@ class TradingBot:
             operator,
         )
         return {"audit_file": str(audit_file), **record}
+
+    def acknowledge_recovery(
+        self, operator: str, notes: str, confirmation: str
+    ) -> Dict[str, Any]:
+        """Unlock only after an explicit operator acknowledgement of a clean REST snapshot."""
+        operator = str(operator or "").strip()
+        notes = str(notes or "").strip()
+        if not operator or not notes:
+            raise ValueError("Operator identity and reconciliation notes are required.")
+        if confirmation != "I HAVE VERIFIED THE EXCHANGE STATE":
+            raise ValueError("Explicit recovery confirmation phrase does not match.")
+        report = getattr(self, "recovery_report", None)
+        if not isinstance(report, dict) or not report.get("complete") or report.get("errors"):
+            raise RuntimeError("A complete, error-free exchange recovery inspection is required.")
+        stream_state = getattr(self, "binance_user_stream_state", {}) or {}
+        if str(getattr(self.config, "exchange", "")).lower() == "binance":
+            if not stream_state.get("connected") or not stream_state.get("connected_at"):
+                raise RuntimeError("Authenticated Binance Spot User Data Stream must be connected.")
+        if stream_state.get("last_event_time") != report.get("stream_last_event_time"):
+            raise RuntimeError("A new stream event arrived after the recovery snapshot; inspect again.")
+        try:
+            records = self.binance_user_stream_journal.read_verified_records()
+        except JournalIntegrityError as exc:
+            raise RuntimeError("User-stream journal integrity failed; recovery cannot be acknowledged.") from exc
+        latest_seq = len(records)
+        latest_hash = str(records[-1].get("event_hash") or "") if records else ""
+        if (
+            latest_seq != report.get("journal_latest_seq")
+            or latest_hash != report.get("journal_latest_hash")
+        ):
+            raise RuntimeError("The durable event journal changed after the recovery snapshot; inspect again.")
+
+        report_json = json.dumps(
+            report, sort_keys=True, ensure_ascii=False, default=self._json_default
+        )
+        record = {
+            "reviewed_at": datetime.now().isoformat(),
+            "operator": operator[:120],
+            "notes": notes[:2000],
+            "report_sha256": hashlib.sha256(report_json.encode("utf-8")).hexdigest(),
+            "journal_ack_seq": latest_seq,
+            "journal_ack_hash": latest_hash,
+            "report_complete": True,
+            "acknowledgement_status": "approved_pending_persistence",
+            "trading_unlocked": False,
+        }
+        audit_file = self.state_file.with_name("trading_recovery_audit.jsonl")
+
+        def append_audit(item: Dict[str, Any]) -> None:
+            with audit_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+
+        try:
+            audit_file.parent.mkdir(parents=True, exist_ok=True)
+            append_audit(record)
+        except OSError as exc:
+            raise RuntimeError(f"Could not persist recovery acknowledgement audit: {exc}") from exc
+
+        with self.lock:
+            previous_ack_seq = int(getattr(self, "binance_user_stream_journal_ack_seq", 0))
+            previous_ack_hash = str(getattr(self, "binance_user_stream_journal_ack_hash", ""))
+            self.binance_user_stream_journal_ack_seq = latest_seq
+            self.binance_user_stream_journal_ack_hash = latest_hash
+            self.binance_user_stream_state["needs_rest_reconciliation"] = False
+            self.recovery_required = False
+            if not self._persist_state():
+                self.binance_user_stream_journal_ack_seq = previous_ack_seq
+                self.binance_user_stream_journal_ack_hash = previous_ack_hash
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
+                self.recovery_required = True
+                raise RuntimeError("Recovery acknowledgement could not be durably persisted; trading remains blocked.")
+
+            committed_record = {
+                **record,
+                "acknowledgement_status": "committed",
+                "trading_unlocked": True,
+            }
+            try:
+                append_audit(committed_record)
+            except OSError as exc:
+                self.binance_user_stream_journal_ack_seq = previous_ack_seq
+                self.binance_user_stream_journal_ack_hash = previous_ack_hash
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
+                self.recovery_required = True
+                self._persist_state()
+                raise RuntimeError(
+                    f"Recovery audit commit failed; trading was re-locked: {exc}"
+                ) from exc
+        logger.warning("Recovery acknowledged by %s after explicit exchange review.", operator)
+        return {"audit_file": str(audit_file), **committed_record}
 
     # ──────────────────────────────────────────────────────────────────
     # Main Loop
@@ -2061,7 +2397,18 @@ class TradingBot:
         )
         protection_id = pos.get("protection_order_list_id")
         if protection_id:
-            cancel_protection = getattr(self.exchange, "cancel_protective_oco", None)
+            # Match the protection-install path: missing legacy environment
+            # metadata must never be interpreted as Production.
+            is_testnet = bool(getattr(self.config, "testnet", True))
+            cancel_method = (
+                "cancel_protective_oco"
+                if is_testnet else "cancel_production_protective_oco"
+            )
+            status_method = (
+                "get_protective_oco_status"
+                if is_testnet else "get_production_protective_oco_status_readonly"
+            )
+            cancel_protection = getattr(self.exchange, cancel_method, None)
             if not callable(cancel_protection):
                 self.recovery_required = True
                 pos["protection_status"] = "cancel_unsupported"
@@ -2070,7 +2417,7 @@ class TradingBot:
                 return
             try:
                 cancel_protection(symbol, str(protection_id))
-                status_reader = getattr(self.exchange, "get_protective_oco_status", None)
+                status_reader = getattr(self.exchange, status_method, None)
                 if not callable(status_reader):
                     raise RuntimeError("OCO cancellation status verification is unavailable.")
                 snapshot = status_reader(symbol, str(protection_id))

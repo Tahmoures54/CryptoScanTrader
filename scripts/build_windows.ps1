@@ -46,10 +46,10 @@ Copy-Item (Join-Path $RepoRoot "docs") (Join-Path $AppDir "docs") -Recurse
 $Freeze = & py -3.11 -m pip freeze
 if ($LASTEXITCODE -ne 0) { throw "Could not capture build dependency manifest." }
 $Freeze | Set-Content -Encoding UTF8 (Join-Path $AppDir "BUILD-DEPENDENCIES.txt")
-$BuildInfo = @("Version: 6.0.2", "Python: $(& py -3.11 --version)", "Commit: $(& git rev-parse HEAD)")
+$BuildInfo = @("Version: 6.1.0", "Python: $(& py -3.11 --version)", "Commit: $(& git rev-parse HEAD)")
 $BuildInfo | Set-Content -Encoding UTF8 (Join-Path $AppDir "BUILD-INFO.txt")
 
-$Zip = Join-Path $RepoRoot "dist/CryptoScanTrader-6.0.2-Windows-x64.zip"
+$Zip = Join-Path $RepoRoot "dist/CryptoScanTrader-6.1.0-Windows-x64.zip"
 if (Test-Path $Zip) { Remove-Item $Zip -Force }
 Compress-Archive -Path (Join-Path $AppDir "*") -DestinationPath $Zip -CompressionLevel Optimal
 $Checksum = (Get-FileHash -Path $Zip -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -81,3 +81,46 @@ The repository is licensed under the MIT License (see `LICENSE`). The owner sele
 - [ ] No production trading capability enabled without a separate explicit safety review.
 
 A green CI run is necessary for code changes but is not sufficient to close any of the production gates above.
+
+
+## 6.1.0 release-hardening workstream
+
+The release work is being consolidated on the dedicated branch
+`release/6.1.0-production-hardening`. Changes are accumulated there and are
+not merged into `main` until the complete review and CI gate pass.
+
+### Implemented in this workstream so far
+
+- [x] Fail closed when Binance amount/price precision cannot be applied.
+- [x] Validate Binance Spot amount, market-lot and notional filters before submission.
+- [x] Add configurable per-order and aggregate quote-exposure ceilings.
+- [x] Enforce per-order exposure, aggregate tracked exposure and free quote balance at the Binance entry boundary.
+- [x] Add regression coverage for precision failures, market filters, exposure caps and insufficient free balance.
+
+### Remaining release gates
+
+- [x] Integrate the signed Binance Spot User Data Stream transport into the trader lifecycle for Testnet and the currently blocked Production configuration; events remain evidence only.
+- [x] Add authenticated connection timestamps, disconnect locks, durable journal checkpoints and an explicit audited recovery acknowledgement path.
+- [x] Add a monitor-only recovery stream action and operator acknowledgement controls to the GUI.
+- [x] Add REST recovery inspection of orders, OCO lists, fills, balances and external/manual activity; unknown and partial-fill states remain blocking.
+- [x] Add separate exact-host-guarded Binance Spot Production OCO create/cancel adapter methods and environment-specific Trader routing; Production remains blocked by config/GUI policy.
+- [ ] Complete Testnet end-to-end entry, partial-fill, OCO, cancel/replace, reconnect and restart scenarios using a dedicated operator account; capture sanitized evidence.
+- [ ] Prove that every unknown/ambiguous order state blocks new entries and that no automatic restart or reconnect clears recovery.
+- [ ] Independently verify quote exposure accounting for all pending orders, partial fills, locked balances, commissions and multiple symbols against live Testnet responses.
+- [ ] Audit stop-loss protection after partial entry fills and every OCO child state transition.
+- [ ] Verify emergency-stop behavior, persistence, reset authorization and close-only behavior under failures.
+- [x] Add GUI visibility and explicit operator recovery actions; Production order execution remains visibly blocked.
+- [ ] Complete clean-machine GUI review, including explicit Testnet/Production labels and no accidental environment switching.
+- [ ] Run the full CI matrix and Windows package build from the exact release commit.
+- [ ] Verify clean-machine startup, configuration migration, logs, local state files, credential handling and package hash.
+- [ ] Complete independent review of secrets/history and security-sensitive changes.
+
+### Production activation policy
+
+Production order submission remains disabled throughout this workstream. A green
+CI run, a successful read-only Production connection, or a connected User Data
+Stream is not evidence that real-money order execution is safe. Production may
+only be considered after the Testnet lifecycle evidence and all P0 gates above
+have been independently reviewed. The eventual first live pilot must use an
+operator-controlled account, minimum practical exposure, a restricted API key
+with withdrawals disabled, and an explicit manual activation step.

@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
 import threading
 import time
 from datetime import datetime
@@ -367,6 +368,14 @@ class TradingBotPanel:
         )
         self._recovery_btn.pack(side="left")
         self._recovery_btn.config(state="disabled")
+        self._recovery_monitor_btn = _primary_btn(
+            recovery_bar,
+            "🔌 Connect Recovery Monitor",
+            self.start_recovery_monitor,
+            bg=T.WARNING,
+        )
+        self._recovery_monitor_btn.pack(side="left", padx=(T.PAD_SM, 0))
+        self._recovery_monitor_btn.config(state="disabled")
 
         log_frame = tk.Frame(
             tab, bg="#0A1628",
@@ -603,6 +612,47 @@ class TradingBotPanel:
         # and start/stop/recovery controls. Do not overwrite safety states here.
         self._update_job = self.dlg.after(self.STATUS_UPDATE_MS, self._schedule_update)
 
+    def start_recovery_monitor(self) -> None:
+        if not self.bot:
+            self._attach_bot()
+        if not self.bot:
+            messagebox.showerror("Recovery Monitor", "Could not initialize the trading bot.", parent=self.dlg)
+            return
+        if not messagebox.askyesno(
+            "Connect Recovery Monitor",
+            "Connect the authenticated Binance Spot User Data Stream in monitor-only mode? "
+            "This does not submit, cancel, or modify orders and does not unlock trading.",
+            parent=self.dlg,
+        ):
+            return
+        self._recovery_monitor_btn.config(state="disabled", text="Connecting…")
+
+        def worker() -> None:
+            try:
+                self.bot.start_recovery_monitor()
+                error = None
+            except Exception as exc:
+                error = str(exc)
+
+            def finish() -> None:
+                if not self._dlg_alive():
+                    return
+                self._recovery_monitor_btn.config(
+                    state="normal", text="🔌 Connect Recovery Monitor"
+                )
+                if error:
+                    messagebox.showerror("Recovery Monitor Error", error, parent=self.dlg)
+                else:
+                    self.log(
+                        "Authenticated recovery monitor started. Trading remains blocked until a fresh REST inspection and explicit operator acknowledgement.",
+                        "warning",
+                    )
+                    self._update_status()
+
+            self.app._post_to_ui(finish)
+
+        threading.Thread(target=worker, daemon=True, name="RecoveryMonitorStart").start()
+
     def inspect_recovery(self) -> None:
         if not self.bot:
             return
@@ -705,6 +755,70 @@ class TradingBotPanel:
                     pady=8,
                 ).pack(side="left")
 
+                if report.get("complete"):
+                    def acknowledge_and_unlock() -> None:
+                        operator = simpledialog.askstring(
+                            "Operator identity",
+                            "Enter your name or operator ID:",
+                            parent=window,
+                        )
+                        if not operator:
+                            return
+                        notes = simpledialog.askstring(
+                            "Exchange verification",
+                            "Describe the balances, open orders, fills and protection you verified directly on Binance:",
+                            parent=window,
+                        )
+                        if not notes:
+                            return
+                        phrase = simpledialog.askstring(
+                            "Explicit confirmation",
+                            "Type exactly: I HAVE VERIFIED THE EXCHANGE STATE",
+                            parent=window,
+                        )
+                        if phrase != "I HAVE VERIFIED THE EXCHANGE STATE":
+                            messagebox.showerror(
+                                "Confirmation required",
+                                "The confirmation phrase did not match. Trading remains blocked.",
+                                parent=window,
+                            )
+                            return
+                        if not messagebox.askyesno(
+                            "Acknowledge recovery",
+                            "This will clear the recovery lock and allow new entries if all other safety gates pass. "
+                            "Only continue after personally verifying the live Binance account against this report.",
+                            parent=window,
+                        ):
+                            return
+                        try:
+                            result = self.bot.acknowledge_recovery(
+                                operator, notes, phrase
+                            )
+                        except Exception as exc:
+                            messagebox.showerror(
+                                "Recovery remains locked", str(exc), parent=window
+                            )
+                            return
+                        self._update_status()
+                        messagebox.showinfo(
+                            "Recovery acknowledged",
+                            "The operator acknowledgement was saved. New entries may resume only after the normal Start action and all safety checks.\n"
+                            + result["audit_file"],
+                            parent=window,
+                        )
+                        window.destroy()
+
+                    tk.Button(
+                        actions,
+                        text="Acknowledge Verified Recovery and Unlock",
+                        command=acknowledge_and_unlock,
+                        bg=T.SUCCESS,
+                        fg=T.TEXT_ON_PRIMARY,
+                        relief="flat",
+                        padx=12,
+                        pady=8,
+                    ).pack(side="right")
+
             try:
                 # Never call Tkinter from this worker thread. The main app's
                 # dispatcher is scheduled by the Tk main thread.
@@ -723,6 +837,16 @@ class TradingBotPanel:
             emergency_active = bool(status.get("emergency_stop", False))
             recovery_active = bool(status.get("recovery_required", False))
             self._recovery_btn.config(state=("normal" if recovery_active else "disabled"))
+            stream = status.get("binance_user_stream") or {}
+            monitor_available = (
+                recovery_active
+                and str(getattr(self.config, "exchange", "simulator") or "simulator").lower()
+                == "binance"
+                and not bool(stream.get("connected"))
+            )
+            self._recovery_monitor_btn.config(
+                state=("normal" if monitor_available else "disabled")
+            )
             self._emergency_btn.config(state=("disabled" if emergency_active else "normal"))
             self._resume_btn.config(
                 state=("normal" if emergency_active and not recovery_active else "disabled")
@@ -1342,6 +1466,8 @@ class BotSettingsWindow(BaseDialog):
         ("Stop Loss %",      "stop_loss_pct",   2.0),
         ("Take Profit %",    "take_profit_pct", 4.0),
         ("Max daily loss %", "max_daily_loss",  10.0),
+        ("Max order quote amount", "max_order_quote", 50.0),
+        ("Max total exposure quote", "max_total_exposure_quote", 150.0),
     ]
 
     def __init__(self, parent: tk.Widget, panel: TradingBotPanel):
@@ -1447,7 +1573,7 @@ class BotSettingsWindow(BaseDialog):
         ).grid(row=next_row + 1, column=1, sticky="w", padx=T.PAD_SM, pady=T.PAD_XS)
         tk.Label(
             rf,
-            text="Fixed mode uses the amount above. Risk % mode sizes the position from the configured stop distance.",
+            text="Fixed mode uses the amount above. Risk % mode sizes from stop distance. Binance entries are also capped by max order quote, total exposure and free balance.",
             font=T.font(size=T.FONT_XS), bg=T.BG_APP, fg=T.TEXT_MUTED,
             wraplength=430, justify="left",
         ).grid(row=next_row + 2, column=0, columnspan=2, sticky="w", pady=(T.PAD_XS, 0))
@@ -1556,6 +1682,12 @@ class BotSettingsWindow(BaseDialog):
             return
         if self.config.fixed_position_quote <= 0:
             messagebox.showerror("Validation Error", "Fixed position amount must be greater than zero.", parent=self)
+            return
+        if not math.isfinite(self._risk_vars["max_order_quote"].get()) or self._risk_vars["max_order_quote"].get() <= 0:
+            messagebox.showerror("Validation Error", "Maximum order quote amount must be greater than zero.", parent=self)
+            return
+        if not math.isfinite(self._risk_vars["max_total_exposure_quote"].get()) or self._risk_vars["max_total_exposure_quote"].get() <= 0:
+            messagebox.showerror("Validation Error", "Maximum total quote exposure must be greater than zero.", parent=self)
             return
 
         for key, var in self._risk_vars.items():
