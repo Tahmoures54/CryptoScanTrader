@@ -543,6 +543,57 @@ class TradingBot:
                 raise
             raise RuntimeError("Could not verify Binance entry risk limits; order refused.") from exc
 
+    def _validate_open_order_limit(self) -> None:
+        """Fail closed when exchange and locally pending orders reach the configured cap."""
+        maximum = int(getattr(getattr(self, "config", None), "max_open_orders", 3))
+        if maximum < 1:
+            raise RuntimeError("Maximum open-order limit is invalid; entry refused.")
+        if not self.exchange or not callable(getattr(self.exchange, "get_open_orders", None)):
+            raise RuntimeError("Open orders cannot be inspected; entry refused.")
+        remote_orders = self.exchange.get_open_orders()
+        if not isinstance(remote_orders, list):
+            raise RuntimeError("Exchange open-order response is invalid; entry refused.")
+
+        remote_ids = set()
+        remote_client_ids = set()
+        for order in remote_orders:
+            if not isinstance(order, dict):
+                raise RuntimeError("Exchange returned a malformed open order; entry refused.")
+            order_id = order.get("order_id") or order.get("id")
+            client_id = order.get("client_order_id") or order.get("clientOrderId")
+            if order_id not in (None, ""):
+                remote_ids.add(str(order_id))
+            if client_id not in (None, ""):
+                remote_client_ids.add(str(client_id))
+
+        unresolved_local = 0
+        terminal_states = {
+            "filled", "closed", "canceled", "cancelled", "rejected",
+            "expired", "entry_final_status_confirmed",
+        }
+        for pending in getattr(self, "pending_orders", {}).values():
+            if not isinstance(pending, dict):
+                raise RuntimeError("Local pending-order state is malformed; entry refused.")
+            if str(pending.get("side", "")).lower() != "buy":
+                continue
+            status = str(pending.get("status", "")).lower()
+            if status in terminal_states:
+                continue
+            order_id = pending.get("order_id")
+            client_id = pending.get("client_order_id")
+            if order_id not in (None, "") and str(order_id) in remote_ids:
+                continue
+            if client_id not in (None, "") and str(client_id) in remote_client_ids:
+                continue
+            unresolved_local += 1
+
+        observed = len(remote_orders) + unresolved_local
+        if observed >= maximum:
+            raise RuntimeError(
+                f"Maximum open-order limit reached ({maximum}); "
+                f"{observed} exchange or unresolved local orders are already active."
+            )
+
     def _submit_order_with_intent_serialized(
         self, symbol: str, side: str, quantity: float, intent: str
     ):
@@ -576,6 +627,7 @@ class TradingBot:
                     )
                 if getattr(self, "emergency_stop", False):
                     raise RuntimeError("Emergency stop is active; new entries are disabled.")
+                self._validate_open_order_limit()
                 if symbol in self.positions:
                     raise RuntimeError(f"An open position already exists for {symbol}.")
                 same_symbol_confirmations = [
