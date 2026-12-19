@@ -746,3 +746,48 @@ def test_generic_binance_order_submission_refuses_direct_production_adapter_use(
 
     exchange.create_order.assert_not_called()
     client.resolve_symbol.assert_not_called()
+
+
+def test_ccxt_verbose_is_forced_off_even_when_environment_and_options_enable_it(monkeypatch):
+    import trading.exchange_ccxt as exchange_module
+
+    captured = {}
+
+    class FakeBinance:
+        def __init__(self, options):
+            captured.update(options)
+
+        def set_sandbox_mode(self, enabled):
+            assert enabled is True
+
+    monkeypatch.setattr(exchange_module.ccxt, "binance", FakeBinance)
+    monkeypatch.setattr(exchange_module.CCXTClient, "_ensure_markets_loaded", lambda self: None)
+    monkeypatch.setattr(exchange_module.CCXTClient, "_sync_time", lambda self: None)
+    monkeypatch.setenv("CCXT_VERBOSE", "1")
+
+    exchange_module.CCXTClient(
+        "binance",
+        api_key="TEST_API_KEY",
+        api_secret="TEST_API_SECRET",
+        testnet=True,
+        options={"verbose": True},
+    )
+
+    assert captured["verbose"] is False
+
+
+def test_exchange_retry_logs_do_not_include_raw_exception_text(caplog):
+    exchange = SimpleNamespace()
+    client = _client(exchange)
+    secret_marker = "LEAKED_SIGNATURE_VALUE"
+
+    with caplog.at_level("WARNING"):
+        with pytest.raises(RuntimeError):
+            client._call(
+                Mock(side_effect=RuntimeError(f"signature={secret_marker}")),
+                retries=1,
+                backoff=0,
+            )
+
+    assert secret_marker not in caplog.text
+    assert "RuntimeError" in caplog.text
