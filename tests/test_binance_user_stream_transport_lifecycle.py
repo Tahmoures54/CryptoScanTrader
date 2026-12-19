@@ -72,3 +72,23 @@ def test_reconnect_never_clears_stream_gap_without_rest_reconciliation(
     assert bot.binance_user_stream_state["connected"] is True
     assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
     assert bot.recovery_required is True
+
+
+
+def test_disconnect_locks_recovery_even_when_no_local_positions_or_orders_exist():
+    bot = object.__new__(TradingBot)
+    bot.config = SimpleNamespace(exchange="binance", testnet=False, futures=False)
+    bot.binance_user_stream_state = {
+        "connected": True,
+        "needs_rest_reconciliation": False,
+    }
+    bot.positions = {}
+    bot.pending_orders = {}
+    bot.recovery_required = False
+    bot._persist_state = lambda: True
+
+    bot.mark_binance_user_stream_disconnected("network_lost")
+
+    assert bot.recovery_required is True
+    assert bot.binance_user_stream_state["connected"] is False
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
