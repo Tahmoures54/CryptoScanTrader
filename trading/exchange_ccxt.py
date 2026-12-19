@@ -1117,7 +1117,7 @@ class CCXTClient(ExchangeBase):
                 # An unavailable history endpoint is not equivalent to an empty
                 # history. Recovery must fail closed rather than hide uncertainty.
                 raise RuntimeError(
-                    f"Closed-order history is unavailable for {self.exchange_id}: {exc}"
+                    f"Closed-order history is unavailable for {self.exchange_id} ({type(exc).__name__}); details redacted."
                 ) from exc
 
         parsed_orders = [self._parse_order(o) for o in (orders or [])]
