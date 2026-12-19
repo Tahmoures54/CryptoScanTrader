@@ -67,7 +67,9 @@ These tests do not simulate Binance's actual matching engine and are not evidenc
 
 ## 5. Security findings and boundaries
 
+- The current repository tree filename scan found no `.env`, PEM/private-key file, or `secrets/` directory; the only credential-related path found was a test fixture file. A limited source search for obvious `api_secret`, `private_key` and `withdraw` identifiers returned no application withdrawal implementation. This is not a full secret scan.
 - No application-level withdrawal operation was identified in the reviewed trading path. Withdrawal permission is controlled in the exchange account/API-key settings; the operator must verify it is disabled.
+- A previously exposed credential was revoked/rotated and the `secrets/` path was removed from branches/tags. GitHub cached pull-request refs/forks and the complete local history still require independent verification.
 - The current source tree search did not identify a committed `.env`, PEM/private-key file, or secrets directory. A previous exposed credential was revoked/rotated and the `secrets/` path was removed from branches/tags; GitHub cached pull-request refs/forks still require confirmation/purge.
 - The full Gitleaks scan across the complete local clone, every reachable ref and Git history remains an operator task. Current-tree search is not a substitute.
 - Raw CCXT verbose request logging is forced off even if `CCXT_VERBOSE` or caller options request it.
