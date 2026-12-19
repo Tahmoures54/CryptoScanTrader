@@ -965,6 +965,8 @@ class TradingBot:
                 ),
                 "binance_user_stream": {
                     "connected": bool(getattr(self, "binance_user_stream_state", {}).get("connected")),
+                    "connected_at": getattr(self, "binance_user_stream_state", {}).get("connected_at"),
+                    "last_error": getattr(self, "binance_user_stream_state", {}).get("last_error"),
                     "last_event_at": getattr(self, "binance_user_stream_state", {}).get("last_event_at"),
                     "last_disconnect_at": getattr(self, "binance_user_stream_state", {}).get("last_disconnect_at"),
                     "needs_rest_reconciliation": bool(
