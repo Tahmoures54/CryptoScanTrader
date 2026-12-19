@@ -111,6 +111,7 @@ class BotConfig:
     # Risk Management
     risk_per_trade:        float = 2.0
     max_open_positions:    int   = 3
+    max_open_orders:       int   = 3
     stop_loss_percent:     float = 2.0
     take_profit_percent:   float = 5.0
     max_drawdown_percent:  float = 10.0
@@ -252,7 +253,7 @@ class BotConfig:
         filtered = {k: v for k, v in d.items() if k in valid}
 
         _int_fields = {
-            "max_open_positions", "kline_limit", "rsi_period",
+            "max_open_positions", "max_open_orders", "kline_limit", "rsi_period",
             "macd_fast", "macd_slow", "macd_signal", "bb_period",
             "stoch_k", "stoch_d", "adx_period",
             "check_interval_seconds", "entry_cooldown_seconds",
@@ -541,6 +542,7 @@ def validate_config(config: BotConfig) -> List[str]:
 
     integer_limits = {
         "max_open_positions": (1, 20),
+        "max_open_orders": (1, 20),
         "kline_limit": (50, 1000),
         "check_interval_seconds": (5, 3600),
         "entry_cooldown_seconds": (0, 86400),
