@@ -17,7 +17,7 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - Original audit baseline: `634ac7e5c81e2c895d8d0e1a0d9d074a660e4d0d`.
 - Audited code commit on `main`: `3bcf877040ec67832d687bacdcce1e12fa2e0a55`.
 - Python CI passed on that exact commit: Python 3.10, Python 3.11 and full-suite jobs (workflow run `50525859415`).
-- Windows Portable Package and frozen self-check passed on that exact commit (workflow run `50525859432`).
+- Windows Portable Package and frozen self-check passed on that exact commit ([workflow run and artifact](https://github.com/Tahmoures54/CryptoScanTrader/actions/runs/50525859432)).
 - Windows artifact: `CryptoScanTrader-6.1.0-Windows-x64`; 86,290,504 bytes; artifact ID `17324639030`; SHA-256 `df33f77d0b3e383b0b7e1349a5bc0d899488cca847f107795ea2ac6d8c0f69ef`; expires 2027-01-18.
 - The artifact is a CI portable ZIP, not a signed installer and not clean-machine acceptance evidence.
 - Merged hardening: configurable open-order cap with two reserved OCO child slots, explicit Binance step-size checks, single-shot order/cancel/OCO mutations, 429/5xx regression coverage, direct Binance Production generic order/cancel guards, WebSocket-loss-during-OCO coverage, and redacted exchange diagnostics.
