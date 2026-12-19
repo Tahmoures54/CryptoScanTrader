@@ -288,13 +288,44 @@ class BotConfig:
 # Load
 # ══════════════════════════════════════════════════════════════
 
+# ══════════════════════════════════════════════════════════════
+# Exchange credentials from the environment
+# ══════════════════════════════════════════════════════════════
+#
+# When these variables are set they override the API key/secret stored in the
+# config file, and keys supplied this way are never written to disk by
+# save_config. This lets an operator keep exchange secrets out of the app data
+# directory (for example in a process-level secret store).
+
+ENV_API_KEY = "CRYPTOSCAN_EXCHANGE_API_KEY"
+ENV_API_SECRET = "CRYPTOSCAN_EXCHANGE_API_SECRET"
+
+
+def _env_credentials() -> Dict[str, str]:
+    """Return credential fields supplied through the environment (may be empty)."""
+    creds: Dict[str, str] = {}
+    key = os.environ.get(ENV_API_KEY, "").strip()
+    secret = os.environ.get(ENV_API_SECRET, "").strip()
+    if key:
+        creds["api_key"] = key
+    if secret:
+        creds["api_secret"] = secret
+    return creds
+
+
+def _apply_env_credentials(cfg: BotConfig) -> BotConfig:
+    for field_name, value in _env_credentials().items():
+        setattr(cfg, field_name, value)
+    return cfg
+
+
 def load_config(file_path: str = DEFAULT_CONFIG_FILE) -> BotConfig:
     path = _resolve_config_path(file_path)
 
     if not os.path.exists(path):
         cfg = BotConfig()
         cfg.config_file = path
-        return cfg
+        return _apply_env_credentials(cfg)
 
     with _CONFIG_LOCK:
         try:
@@ -310,6 +341,7 @@ def load_config(file_path: str = DEFAULT_CONFIG_FILE) -> BotConfig:
 
             cfg = BotConfig.from_dict(data)
             cfg.config_file = path
+            _apply_env_credentials(cfg)
             logger.debug("Bot config loaded from %s", path)
             return cfg
 
@@ -338,6 +370,17 @@ def _atomic_replace(src: str, dst: str) -> None:
     raise last_exc  # type: ignore[misc]
 
 
+def _existing_encrypted_fields(path: str, env_fields: Dict[str, str]) -> Dict[str, Any]:
+    """Return the already-stored encrypted entries for fields supplied by the environment."""
+    wanted = {f"{name}_encrypted" for name in env_fields}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            existing = json.load(f) or {}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return {}
+    return {k: existing[k] for k in wanted if k in existing}
+
+
 def save_config(config: BotConfig, file_path: str = DEFAULT_CONFIG_FILE) -> bool:
     cfg = config or BotConfig()
     path = _resolve_config_path(file_path)
@@ -349,13 +392,22 @@ def save_config(config: BotConfig, file_path: str = DEFAULT_CONFIG_FILE) -> bool
                 os.makedirs(dir_path, exist_ok=True)
 
             data = cfg.to_dict()
+            env_fields = _env_credentials()
 
             # رمزنگاری API Keys
             enc_key = get_encryption_key()
-            if data.get("api_key"):
-                data["api_key_encrypted"] = _encrypt_text(data.pop("api_key"), enc_key)
-            if data.get("api_secret"):
-                data["api_secret_encrypted"] = _encrypt_text(data.pop("api_secret"), enc_key)
+            for field_name in ("api_key", "api_secret"):
+                if field_name in env_fields:
+                    # Environment-supplied credentials are never persisted.
+                    # Keep whatever encrypted value the file already holds.
+                    data.pop(field_name, None)
+                    continue
+                if data.get(field_name):
+                    data[f"{field_name}_encrypted"] = _encrypt_text(
+                        data.pop(field_name), enc_key
+                    )
+            if env_fields:
+                data.update(_existing_encrypted_fields(path, env_fields))
 
             # فایل موقت یکتا
             tmp_name = f"{path}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
