@@ -144,3 +144,40 @@ Until the complete controlled Testnet lifecycle above has been run and reviewed,
 Binance Spot Testnet OCO child orders retain the stop and take-profit prices submitted when the OCO is created. Until a verified exchange-side cancel/replace lifecycle exists, the desktop bot deliberately disables local break-even and trailing-stop mutations while a confirmed Binance OCO is active. Local stop/target values therefore remain aligned with the submitted exchange orders. Simulator positions retain local dynamic stop behavior.
 
 This is a documented limitation, not a claim that dynamic stops are updated at Binance. Do not treat configured break-even or trailing percentages as active dynamic protection on Binance. Any future implementation must prove cancel/replace race handling, partial-fill coverage, disconnect/restart recovery, and residual-exposure protection on Testnet before enabling dynamic OCO updates.
+
+
+## 4. Real-account credential preflight (read-only; no trading)
+
+A separate Production **read-only** preflight is available for verifying that a
+real Binance Spot API key reaches the official Spot REST API, has Spot trading
+permission, and has withdrawals disabled. This is not a trading feature and
+does not unlock Production orders.
+
+Create a dedicated API key with **Read** and **Spot & Margin Trading** only;
+leave **Enable Withdrawals** disabled and use an IP allowlist where practical.
+Do not reuse Testnet credentials. Never paste credentials into chat, GitHub,
+screenshots, or repository files.
+
+Windows PowerShell:
+
+```powershell
+$env:CRYPTOSCAN_BINANCE_PRODUCTION_API_KEY = "YOUR_PRODUCTION_KEY"
+$env:CRYPTOSCAN_BINANCE_PRODUCTION_API_SECRET = "YOUR_PRODUCTION_SECRET"
+python scripts/binance_spot_production_readonly_preflight.py --acknowledge-production-read-only
+```
+
+The script verifies the resolved API hostname before authenticated calls and
+uses only Binance Spot `GET /api/v3/account` plus server-time retrieval. It
+fails closed if the account type, Spot trading permission, withdrawal-disabled
+state, or response shape cannot be verified. It never submits, cancels, or
+modifies an order. Clear the environment variables after the check:
+
+```powershell
+Remove-Item Env:CRYPTOSCAN_BINANCE_PRODUCTION_API_KEY
+Remove-Item Env:CRYPTOSCAN_BINANCE_PRODUCTION_API_SECRET
+```
+
+A successful preflight proves only read access and the reported account
+permissions. Production order placement, OCO protection, user-stream
+reconciliation, partial-fill handling, restart recovery, and risk limits remain
+blocked pending separate implementation and external validation.
