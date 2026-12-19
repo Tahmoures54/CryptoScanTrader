@@ -175,3 +175,58 @@ def test_direct_entry_persists_exchange_identity_for_restart_recovery(tmp_path):
     assert restored.positions["BTC/USDT"]["entry_order_id"] == "testnet-direct-entry-007"
     assert restored.positions["BTC/USDT"]["entry_client_order_id"] == "cs-direct-entry-007"
     assert persisted["positions"]["BTC/USDT"]["entry_executed_qty"] == 0.015
+
+
+def test_production_recovery_uses_only_readonly_production_oco_readers(tmp_path):
+    """Production recovery selects pinned read-only methods, never Testnet OCO APIs."""
+    bot = _bot(tmp_path)
+    bot.config.testnet = False
+    bot.recovery_required = True
+    bot.positions = {
+        "BTC/USDT": {
+            "quantity": 0.02,
+            "entry_order_id": "prod-entry-1",
+            "entry_client_order_id": "prod-entry-client-1",
+            "entry_executed_qty": 0.02,
+            "protection_order_list_id": "987",
+        }
+    }
+    bot.exchange.get_balance_snapshot.return_value = {
+        "free": {"BTC": 0.0, "USDT": 800.0},
+        "used": {"BTC": 0.02, "USDT": 0.0},
+        "total": {"BTC": 0.02, "USDT": 800.0},
+    }
+    bot.exchange.get_open_orders.return_value = []
+    bot.exchange.get_order_history.return_value = [{
+        "order_id": "prod-entry-1",
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "status": "closed",
+        "executed_qty": 0.02,
+        "executed_price": 65000.0,
+    }]
+    bot.exchange.get_open_production_protective_ocos_readonly.return_value = [{
+        "orderListId": "987",
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+    }]
+    bot.exchange.get_production_protective_oco_status_readonly.return_value = {
+        "orderListId": "987",
+        "symbol": "BTCUSDT",
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "501", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "502", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
+
+    report = bot.inspect_recovery()
+
+    bot.exchange.get_open_production_protective_ocos_readonly.assert_called_once_with()
+    bot.exchange.get_production_protective_oco_status_readonly.assert_called_once_with(
+        "BTC/USDT", "987"
+    )
+    bot.exchange.get_open_protective_ocos.assert_not_called()
+    bot.exchange.get_protective_oco_status.assert_not_called()
+    assert report["recovery_required"] is True
+    assert report["automatic_clear"] is False
