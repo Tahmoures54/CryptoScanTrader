@@ -1906,7 +1906,7 @@ class TradingBot:
         try:
             audit_file.parent.mkdir(parents=True, exist_ok=True)
             with audit_file.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\\n")
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
         except OSError as exc:
