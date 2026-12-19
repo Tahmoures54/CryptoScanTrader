@@ -230,3 +230,63 @@ def test_production_recovery_uses_only_readonly_production_oco_readers(tmp_path)
     bot.exchange.get_protective_oco_status.assert_not_called()
     assert report["recovery_required"] is True
     assert report["automatic_clear"] is False
+
+
+
+def test_binance_entry_quote_risk_accepts_order_within_caps_and_free_balance(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 150.0
+    bot.exchange.get_ticker.return_value = {"ask": 100.0, "last": 99.0}
+    bot.exchange.get_balance.return_value = 100.0
+
+    result = bot._validate_entry_quote_risk("BTC/USDT", 0.25)
+
+    assert result["requested_quote"] == 25.0
+    assert result["free_quote_balance"] == 100.0
+
+
+def test_binance_entry_quote_risk_rejects_order_above_per_order_cap(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 20.0
+    bot.config.max_total_exposure_quote = 150.0
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.25)
+    except RuntimeError as exc:
+        assert "per-order cap" in str(exc)
+    else:
+        raise AssertionError("Entry above the per-order cap was accepted")
+
+
+def test_binance_entry_quote_risk_rejects_total_exposure_over_cap(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 40.0
+    bot.positions = {
+        "ETH/USDT": {"quantity": 0.2, "entry_price": 100.0}
+    }
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.25)
+    except RuntimeError as exc:
+        assert "Total quote exposure" in str(exc)
+    else:
+        raise AssertionError("Entry above the total exposure cap was accepted")
+
+
+def test_binance_entry_quote_risk_rejects_insufficient_free_quote_balance(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 150.0
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+    bot.exchange.get_balance.return_value = 10.0
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.25)
+    except RuntimeError as exc:
+        assert "Insufficient free USDT" in str(exc)
+    else:
+        raise AssertionError("Entry without enough free quote balance was accepted")
