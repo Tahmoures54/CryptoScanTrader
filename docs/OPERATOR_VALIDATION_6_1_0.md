@@ -129,23 +129,27 @@ for manually inspecting open exchange orders and protective OCO lists.
 ## Gate 4 — Clean Windows machine, configuration migration and package
 
 The GitHub Actions Windows build and frozen self-check completed successfully
-on the current `main` commit
-`61655351dce887799f960a9b1685c94498429784` (workflow run `50519272914`).
+on the audited `main` code commit
+`3bcf877040ec67832d687bacdcce1e12fa2e0a55` (workflow run `50525859432`).
 
 - Artifact: `CryptoScanTrader-6.1.0-Windows-x64`
-- Artifact ID: `17321804062`
-- Size: 86,284,001 bytes
-- GitHub artifact SHA-256 digest: `245ee81f9145ed92ecb778256da1393434058d88570321f82b95b35d8aa1e8ba`
-- Python CI: workflow run `50519272997`, all supported-version and full-suite jobs passed.
+- Artifact ID: `17324639030`
+- Size: 86,290,504 bytes
+- SHA-256: `df33f77d0b3e383b0b7e1349a5bc0d899488cca847f107795ea2ac6d8c0f69ef`
+- Python CI: workflow run `50525859415`; Python 3.10, Python 3.11 and full-suite jobs all passed.
+- Artifact expiry: 2027-01-18.
 
 This is CI build evidence only. The artifact has not yet passed clean-machine
-installation, GUI, migration, or operator acceptance checks.
+installation, GUI, migration, or operator acceptance checks. It is a portable
+ZIP, not a signed installer.
 
-This confirms the CI build and frozen self-check for the exact `main` commit;
-it does not replace the separate clean Windows 10/11 machine, GUI, config
-migration, credential-handling and data-path checks below. The GitHub Actions
-artifact is temporary and expires on 2027-01-18, so preserve it locally if it
-is needed for later review.
+This confirms the CI build and frozen self-check for the exact audited code
+commit; it does not replace the separate clean Windows 10/11 machine, GUI,
+config migration, credential-handling and data-path checks below. Preserve the
+artifact locally if it is needed for later review because the GitHub artifact
+expires on 2027-01-18.
+
+[Open the exact GitHub Actions run and artifact](https://github.com/Tahmoures54/CryptoScanTrader/actions/runs/50525859432).
 
 On a separate clean Windows 10/11 x64 machine or clean VM:
 
@@ -160,7 +164,7 @@ On a separate clean Windows 10/11 x64 machine or clean VM:
 6. Start with a fresh profile and confirm the configuration directory and state
    files are created under the expected per-user application-data location.
 7. Test migration from a copy of an older config. Confirm legacy values remain
-   intact and new quote limits receive safe defaults. Never use a real API key
+   intact and new quote/exposure/open-order limits receive safe defaults. Never use a real API key
    in this test.
 8. Verify logs do not reveal API keys, API secrets, signatures, or full
    credential-bearing request URLs.

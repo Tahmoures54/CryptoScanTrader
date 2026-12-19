@@ -61,9 +61,11 @@ The following are source-review controls, not an independent penetration test:
 - [x] Production order submission is blocked in the trader configuration path and the GUI safety policy; regression tests exercise the live-trading refusal.
 - [x] Exchange API credentials can be supplied through local environment variables; the application documentation warns against committing credentials or sharing logs.
 - [x] Testnet scripts use separately named Testnet credential variables and require explicit Testnet acknowledgement.
-- [x] Generic order creation and native OCO mutations avoid blind retries after ambiguous responses; generic order cancellation is being hardened separately in PR #93.
+- [x] Generic order creation, cancellation and native OCO mutations are single-shot on ambiguous outcomes; PR #102 restores single-shot cancellation and adds 429/5xx regression coverage.
 - [ ] Run Gitleaks across the complete local clone, every reachable branch/tag, and Git history. A repository code-search query is not a substitute for this scan.
 - [ ] Independently verify that any previously exposed credential is revoked and that GitHub cached pull-request refs/forks are handled.
+- [x] Force CCXT verbose request logging off and redact raw exchange exception text from trading logs and persisted recovery state (PR #105).
+- [x] Block direct Binance Production generic order submission and cancellation in the adapter, in addition to the trader/config/GUI gate (PR #102).
 - [ ] Complete an independent threat model, local-file permission review, dependency/license review, and clean-machine package inspection.
 
 ### Findings and boundaries
@@ -72,6 +74,6 @@ The following are source-review controls, not an independent penetration test:
 - No application-level withdrawal operation was identified in the reviewed trading path. Withdrawal permission is ultimately controlled by the exchange API-key settings. The operator must verify that withdrawals are disabled in the Binance account; source code cannot enforce that account-side permission.
 - GUI-entered exchange credentials are encrypted locally, but the encryption key is stored beside the config file in the same user-data directory. This is protection against casual inspection, not a secure vault against another process running as the same user.
 - Local trading state and journals are operator-controlled files, not a tamper-resistant central ledger. Recovery requires exchange-side reconciliation.
-- Production OCO adapter methods exist at the low-level adapter boundary, but trader configuration validation and GUI policy must continue to prevent Production order execution.
+- Direct generic Binance Production `place_order` and `cancel_order` calls are rejected unless sandbox/Testnet mode was positively enabled. Low-level Production protective-OCO adapter methods remain separate and exact-host guarded; they do not enable generic entry submission and are not routed by the normal trader while the config/GUI Production gate is closed.
 
 Do not mark the unchecked items complete based only on CI.

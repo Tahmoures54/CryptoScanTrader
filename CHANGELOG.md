@@ -12,14 +12,16 @@ by the application comes from `core/config.py` (`APP_VERSION`).
   restart/reconciliation state.
 
 
-### Release evidence refresh (2026-12-19)
+### Final hardening and release evidence (2026-12-19)
 
-- Baseline commit: `634ac7e5c81e2c895d8d0e1a0d9d074a660e4d0d`.
-- Python CI passed on that exact commit (workflow run `50522717937`).
-- Windows Portable Package and frozen self-check passed on that exact commit (workflow run `50522717925`).
-- Windows artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,285,558 bytes; artifact ID `17323821467`; SHA-256 `9fea6bce97f1edd438332614c33588ce13a99c7920c0807af328eda343f098de`; expires 2027-01-18.
-- The artifact is a CI portable-package build, not a signed installer and not clean-machine acceptance evidence.
-- Operator commands and pass criteria are in [docs/PREFLIGHT.md](docs/PREFLIGHT.md). Production order submission remains blocked.
+- Original audit baseline: `634ac7e5c81e2c895d8d0e1a0d9d074a660e4d0d`.
+- Audited code commit on `main`: `3bcf877040ec67832d687bacdcce1e12fa2e0a55`.
+- Python CI passed on that exact commit: Python 3.10, Python 3.11 and full-suite jobs (workflow run `50525859415`).
+- Windows Portable Package and frozen self-check passed on that exact commit ([workflow run and artifact](https://github.com/Tahmoures54/CryptoScanTrader/actions/runs/50525859432)).
+- Windows artifact: `CryptoScanTrader-6.1.0-Windows-x64`; 86,290,504 bytes; artifact ID `17324639030`; SHA-256 `df33f77d0b3e383b0b7e1349a5bc0d899488cca847f107795ea2ac6d8c0f69ef`; expires 2027-01-18.
+- The artifact is a CI portable ZIP, not a signed installer and not clean-machine acceptance evidence.
+- Merged hardening: configurable open-order cap with two reserved OCO child slots, explicit Binance step-size checks, single-shot order/cancel/OCO mutations, 429/5xx regression coverage, direct Binance Production generic order/cancel guards, WebSocket-loss-during-OCO coverage, and redacted exchange diagnostics.
+- Operator commands and pass criteria are in [docs/PREFLIGHT.md](docs/PREFLIGHT.md); full execution trace and remaining gaps are in [docs/RELEASE_AUDIT_6_1_0.md](docs/RELEASE_AUDIT_6_1_0.md).
 
 ### Status
 - This is a release candidate workstream, not a production-trading release.
