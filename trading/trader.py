@@ -214,7 +214,7 @@ class TradingBot:
                     "complete": False,
                     "recovery_required": True,
                     "automatic_clear": False,
-                    "errors": [str(exc)[:300]],
+                    "errors": [_safe_error_summary(exc)],
                     "operator_action": "Inspect the exchange manually; trading remains blocked.",
                 }
 
@@ -872,7 +872,7 @@ class TradingBot:
                 raise RuntimeError("Binance OCO child-order IDs are missing or duplicated.")
         except Exception as exc:
             self.pending_orders[intent_key]["status"] = "protection_submission_unknown"
-            self.pending_orders[intent_key]["error"] = str(exc)[:500]
+            self.pending_orders[intent_key]["error"] = _safe_error_summary(exc)
             position["protection_status"] = "unknown"
             self.recovery_required = True
             self._persist_state()
@@ -2730,11 +2730,11 @@ class TradingBot:
                 except Exception as exc:
                     self.recovery_required = True
                     pos["protection_status"] = "residual_protection_failed"
-                    pos["protection_error"] = str(exc)[:300]
+                    pos["protection_error"] = _safe_error_summary(exc)
                     self._persist_state()
                     logger.critical(
-                        "Partial close for %s left residual exposure without confirmed OCO protection: %s",
-                        symbol, exc,
+                        "Partial close for %s left residual exposure without confirmed OCO protection (%s); details redacted.",
+                        symbol, _safe_error_summary(exc),
                     )
             else:
                 self.recovery_required = True
