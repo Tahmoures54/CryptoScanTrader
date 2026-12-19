@@ -35,6 +35,7 @@ from learning.learner import TradeLearner
 
 from .bot_config import BotConfig, load_config, validate_config
 from .exchange_base import ExchangeBase
+from .binance_user_stream_journal import BinanceUserStreamJournal, JournalIntegrityError
 from .binance_user_stream import (
     ingest_user_stream_event,
     mark_user_stream_disconnected,
@@ -146,6 +147,9 @@ class TradingBot:
         self.binance_user_stream_state = new_user_stream_state()
         self._binance_user_stream_client = None
         self.state_file = self._resolve_state_file()
+        self.binance_user_stream_journal = BinanceUserStreamJournal(
+            self.state_file.with_name("binance_user_stream_events.jsonl")
+        )
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
         self.trade_history  = load_trade_history(self.trade_log_file)
@@ -804,11 +808,27 @@ class TradingBot:
             getattr(self.config, "testnet", False)
         ):
             raise RuntimeError("Binance user streams are restricted to Binance Spot Testnet.")
+        # Persist the raw decoded event before it can affect the in-memory reducer.
+        # If durable append fails, lock recovery and do not process the event.
+        try:
+            self.binance_user_stream_journal.append(payload)
+        except (JournalIntegrityError, OSError, TypeError, ValueError) as exc:
+            self.recovery_required = True
+            self.binance_user_stream_state["needs_rest_reconciliation"] = True
+            self.binance_user_stream_state["last_error"] = (
+                "durable_event_journal_failure: " + str(exc)[:200]
+            )
+            self._persist_state()
+            raise RuntimeError(
+                "Binance user-stream event was not processed because its durable journal append failed; trading remains blocked."
+            ) from exc
+
         updated, result = ingest_user_stream_event(
             self.binance_user_stream_state, payload
         )
         self.binance_user_stream_state = updated
         if not result.get("accepted"):
+            self._persist_state()
             return result
 
         event_type = result.get("event_type")

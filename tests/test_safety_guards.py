@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from trading.trader import TradingBot
+from trading.binance_user_stream_journal import BinanceUserStreamJournal
 
 
 def _stateful_bot(tmp_path):
@@ -14,6 +15,9 @@ def _stateful_bot(tmp_path):
     bot.lock = threading.RLock()
     bot._order_submission_lock = threading.RLock()
     bot.state_file = Path(tmp_path) / "trading_state.json"
+    bot.binance_user_stream_journal = BinanceUserStreamJournal(
+        Path(tmp_path) / "binance_user_stream_events.jsonl"
+    )
     bot.positions = {}
     bot.pending_orders = {}
     bot.current_balance = 250.0
