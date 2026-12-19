@@ -1729,15 +1729,37 @@ class TradingBot:
                 f"{len(mismatched_open_orders)} open exchange order(s) have mismatched local identity fields"
             )
 
-        if self.binance_user_stream_state.get("needs_rest_reconciliation"):
+        stream_gap_reconciled = bool(
+            self.binance_user_stream_state.get("needs_rest_reconciliation")
+            and self.binance_user_stream_state.get("connected")
+        )
+        if (
+            self.binance_user_stream_state.get("needs_rest_reconciliation")
+            and not self.binance_user_stream_state.get("connected")
+        ):
             errors.append(
-                "Binance user-stream gap remains unresolved; a successful socket reconnect "
-                "does not replace explicit REST reconciliation."
+                "Binance user-stream gap cannot be acknowledged until an authenticated "
+                "stream is connected and a fresh REST reconciliation succeeds."
             )
+        try:
+            journal_records = self.binance_user_stream_journal.read_verified_records()
+            journal_latest_seq = len(journal_records)
+            journal_latest_hash = (
+                str(journal_records[-1].get("event_hash") or "")
+                if journal_records else ""
+            )
+        except JournalIntegrityError as exc:
+            journal_latest_seq = -1
+            journal_latest_hash = ""
+            errors.append(f"User-stream journal integrity check failed: {str(exc)[:200]}")
 
         report = {
             "checked_at": datetime.now().isoformat(),
             "complete": not errors,
+            "journal_latest_seq": journal_latest_seq,
+            "journal_latest_hash": journal_latest_hash,
+            "stream_last_event_time": self.binance_user_stream_state.get("last_event_time"),
+            "stream_gap_reconciled_by_rest_snapshot": stream_gap_reconciled,
             "recovery_required": True,
             "automatic_clear": False,
             "balances_available": not any(e.startswith("Balance query") for e in errors),
@@ -1834,6 +1856,72 @@ class TradingBot:
             "Recovery review recorded by %s; trading remains blocked.",
             operator,
         )
+        return {"audit_file": str(audit_file), **record}
+
+    def acknowledge_recovery(
+        self, operator: str, notes: str, confirmation: str
+    ) -> Dict[str, Any]:
+        """Unlock only after an explicit operator acknowledgement of a clean REST snapshot."""
+        operator = str(operator or "").strip()
+        notes = str(notes or "").strip()
+        if not operator or not notes:
+            raise ValueError("Operator identity and reconciliation notes are required.")
+        if confirmation != "I HAVE VERIFIED THE EXCHANGE STATE":
+            raise ValueError("Explicit recovery confirmation phrase does not match.")
+        report = getattr(self, "recovery_report", None)
+        if not isinstance(report, dict) or not report.get("complete") or report.get("errors"):
+            raise RuntimeError("A complete, error-free exchange recovery inspection is required.")
+        stream_state = getattr(self, "binance_user_stream_state", {}) or {}
+        if str(getattr(self.config, "exchange", "")).lower() == "binance":
+            if not stream_state.get("connected"):
+                raise RuntimeError("Authenticated Binance Spot User Data Stream must be connected.")
+        if stream_state.get("last_event_time") != report.get("stream_last_event_time"):
+            raise RuntimeError("A new stream event arrived after the recovery snapshot; inspect again.")
+        try:
+            records = self.binance_user_stream_journal.read_verified_records()
+        except JournalIntegrityError as exc:
+            raise RuntimeError("User-stream journal integrity failed; recovery cannot be acknowledged.") from exc
+        latest_seq = len(records)
+        latest_hash = str(records[-1].get("event_hash") or "") if records else ""
+        if (
+            latest_seq != report.get("journal_latest_seq")
+            or latest_hash != report.get("journal_latest_hash")
+        ):
+            raise RuntimeError("The durable event journal changed after the recovery snapshot; inspect again.")
+
+        report_json = json.dumps(
+            report, sort_keys=True, ensure_ascii=False, default=self._json_default
+        )
+        record = {
+            "reviewed_at": datetime.now().isoformat(),
+            "operator": operator[:120],
+            "notes": notes[:2000],
+            "report_sha256": hashlib.sha256(report_json.encode("utf-8")).hexdigest(),
+            "journal_ack_seq": latest_seq,
+            "journal_ack_hash": latest_hash,
+            "report_complete": True,
+            "trading_unlocked": True,
+        }
+        audit_file = self.state_file.with_name("trading_recovery_audit.jsonl")
+        try:
+            audit_file.parent.mkdir(parents=True, exist_ok=True)
+            with audit_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as exc:
+            raise RuntimeError(f"Could not persist recovery acknowledgement audit: {exc}") from exc
+
+        with self.lock:
+            self.binance_user_stream_journal_ack_seq = latest_seq
+            self.binance_user_stream_journal_ack_hash = latest_hash
+            self.binance_user_stream_state["needs_rest_reconciliation"] = False
+            self.recovery_required = False
+            if not self._persist_state():
+                self.binance_user_stream_state["needs_rest_reconciliation"] = True
+                self.recovery_required = True
+                raise RuntimeError("Recovery acknowledgement could not be durably persisted; trading remains blocked.")
+        logger.warning("Recovery acknowledged by %s after explicit exchange review.", operator)
         return {"audit_file": str(audit_file), **record}
 
     # ──────────────────────────────────────────────────────────────────
