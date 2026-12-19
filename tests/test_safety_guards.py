@@ -1711,3 +1711,20 @@ def test_emergency_stop_cannot_be_reset_while_recovery_is_required(tmp_path):
 
     bot._persist_state.assert_not_called()
     assert bot.emergency_stop is True
+
+
+
+def test_emergency_stop_persistence_failure_halts_automation(tmp_path):
+    bot = _stateful_bot(tmp_path)
+    bot.running = True
+    bot._stop_event = threading.Event()
+    bot._persist_state = Mock(return_value=False)
+
+    persisted = bot.emergency_stop_trading("disk_failure")
+
+    assert persisted is False
+    assert bot.emergency_stop is True
+    assert bot.emergency_stop_reason == "disk_failure"
+    assert bot.recovery_required is True
+    assert bot.running is False
+    assert bot._stop_event.is_set()
