@@ -459,6 +459,7 @@ class CCXTClient(ExchangeBase):
         max_amount = amount_limits.get("max")
         min_cost = cost_limits.get("min")
         max_cost = cost_limits.get("max")
+        step_sizes: List[float] = []
 
         info = market.get("info") or {}
         filters = info.get("filters") or []
@@ -475,6 +476,11 @@ class CCXTClient(ExchangeBase):
                 if item.get("maxQty") not in (None, ""):
                     candidate = float(item["maxQty"])
                     max_amount = min(float(max_amount), candidate) if max_amount is not None else candidate
+                if item.get("stepSize") not in (None, ""):
+                    step_size = float(item["stepSize"])
+                    if not math.isfinite(step_size) or step_size <= 0:
+                        raise ValueError("Binance order step size is invalid; order refused.")
+                    step_sizes.append(step_size)
             elif filter_type in {"MIN_NOTIONAL", "NOTIONAL"}:
                 apply_min = (
                     item.get("applyToMarket", True)
@@ -499,6 +505,12 @@ class CCXTClient(ExchangeBase):
             raise ValueError(f"Order quantity {quantity} is below Binance minimum amount {min_amount}.")
         if max_amount is not None and quantity > float(max_amount):
             raise ValueError(f"Order quantity {quantity} exceeds Binance maximum amount {max_amount}.")
+        for step_size in step_sizes:
+            step_units = quantity / step_size
+            if not math.isclose(step_units, round(step_units), rel_tol=0.0, abs_tol=1e-8):
+                raise ValueError(
+                    f"Order quantity {quantity} is not a multiple of Binance step size {step_size}."
+                )
 
         if min_cost is None and max_cost is None:
             return
