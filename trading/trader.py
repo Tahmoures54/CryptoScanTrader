@@ -151,6 +151,8 @@ class TradingBot:
         self.binance_user_stream_journal = BinanceUserStreamJournal(
             self.state_file.with_name("binance_user_stream_events.jsonl")
         )
+        self.binance_user_stream_journal_ack_seq = 0
+        self.binance_user_stream_journal_ack_hash = ""
         self._load_persistent_state()
         self.trade_log_file = getattr(self.config, "trade_log_file", "trade_history.json")
         self.trade_history  = load_trade_history(self.trade_log_file)
@@ -248,6 +250,12 @@ class TradingBot:
             "binance_user_stream": getattr(
                 self, "binance_user_stream_state", new_user_stream_state()
             ),
+            "binance_user_stream_journal_ack_seq": int(
+                getattr(self, "binance_user_stream_journal_ack_seq", 0)
+            ),
+            "binance_user_stream_journal_ack_hash": str(
+                getattr(self, "binance_user_stream_journal_ack_hash", "")
+            ),
         }
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -264,14 +272,15 @@ class TradingBot:
             return False
 
     def _load_persistent_state(self) -> None:
-        # The journal is evidence, not replay authority. Any prior stream record
-        # means startup must reconcile with Binance before new entries are allowed.
-        journal_requires_reconciliation = False
+        # The journal is evidence, not replay authority. A verified operator
+        # checkpoint acknowledges only the exact chain prefix inspected against
+        # the exchange; any later event requires a new reconciliation.
+        journal_records: List[Dict[str, Any]] = []
+        journal_integrity_failed = False
         try:
-            journal_events = self.binance_user_stream_journal.read_verified()
-            journal_requires_reconciliation = bool(journal_events)
+            journal_records = self.binance_user_stream_journal.read_verified_records()
         except JournalIntegrityError as exc:
-            journal_requires_reconciliation = True
+            journal_integrity_failed = True
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
             self.binance_user_stream_state["last_error"] = (
                 "durable_event_journal_integrity_failure: " + str(exc)[:200]
@@ -282,7 +291,7 @@ class TradingBot:
             )
 
         if not self.state_file.exists():
-            if journal_requires_reconciliation:
+            if journal_records or journal_integrity_failed:
                 self.recovery_required = True
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
             return
@@ -306,6 +315,23 @@ class TradingBot:
             self.emergency_stop = bool(state.get("emergency_stop", False))
             self.emergency_stop_reason = str(state.get("emergency_stop_reason", ""))
             self.daily_risk_date = state.get("daily_risk_date")
+            self.binance_user_stream_journal_ack_seq = int(
+                state.get("binance_user_stream_journal_ack_seq", 0)
+            )
+            self.binance_user_stream_journal_ack_hash = str(
+                state.get("binance_user_stream_journal_ack_hash", "")
+            )
+            if (
+                self.binance_user_stream_journal_ack_seq < 0
+                or self.binance_user_stream_journal_ack_seq > len(journal_records)
+            ):
+                journal_integrity_failed = True
+            elif self.binance_user_stream_journal_ack_seq:
+                acknowledged_record = journal_records[
+                    self.binance_user_stream_journal_ack_seq - 1
+                ]
+                if acknowledged_record.get("event_hash") != self.binance_user_stream_journal_ack_hash:
+                    journal_integrity_failed = True
             baseline = state.get("daily_start_equity")
             self.daily_start_equity = float(baseline) if baseline is not None else None
             stream_state = state.get("binance_user_stream", {})
@@ -327,9 +353,10 @@ class TradingBot:
                 self.positions
                 or self.pending_orders
                 or self.binance_user_stream_state.get("needs_rest_reconciliation")
-                or journal_requires_reconciliation
+                or journal_integrity_failed
+                or len(journal_records) > self.binance_user_stream_journal_ack_seq
             )
-            if journal_requires_reconciliation:
+            if journal_integrity_failed or len(journal_records) > self.binance_user_stream_journal_ack_seq:
                 self.binance_user_stream_state["needs_rest_reconciliation"] = True
                 self.binance_user_stream_state["last_error"] = (
                     self.binance_user_stream_state.get("last_error")
