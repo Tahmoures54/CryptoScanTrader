@@ -1,3 +1,4 @@
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from trading.binance_user_stream_journal import (
 def _bot(tmp_path):
     bot = object.__new__(TradingBot)
     bot.config = SimpleNamespace(exchange="binance", testnet=True, futures=False)
-    bot.lock = __import__("threading").RLock()
+    bot.lock = threading.RLock()
     bot.binance_user_stream_state = new_user_stream_state()
     bot.state_file = tmp_path / "trading_state.json"
     bot.binance_user_stream_journal = BinanceUserStreamJournal(
@@ -219,3 +220,31 @@ def test_restart_after_acknowledged_journal_still_requires_fresh_stream_reconcil
     assert restored.recovery_required is True
     assert restored.binance_user_stream_state["connected"] is False
     assert restored.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
+
+def test_recovery_monitor_selects_production_transport_without_starting_trading(tmp_path, monkeypatch):
+    bot = _bot(tmp_path)
+    bot.config.testnet = False
+    bot.config.api_key = "test-key"
+    bot.config.api_secret = "test-secret"
+    bot.recovery_required = True
+    bot._binance_user_stream_client = None
+    fake_client = SimpleNamespace(start=lambda: setattr(fake_client, "started", True))
+    fake_client.started = False
+
+    class FakeProductionStream:
+        def __init__(self, **kwargs):
+            fake_client.kwargs = kwargs
+
+        def start(self):
+            fake_client.start()
+
+    monkeypatch.setattr(
+        "trading.trader.BinanceSpotProductionUserStream", FakeProductionStream
+    )
+
+    assert bot.start_recovery_monitor() is True
+    assert fake_client.started is True
+    assert bot.running is not True
+    assert bot.recovery_required is True
