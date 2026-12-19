@@ -383,3 +383,38 @@ def test_first_binance_startup_requires_account_baseline_before_auto_start(tmp_p
     assert bot.recovery_required is True
     assert observed["recovery_required_during_inspection"] is True
     start.assert_not_called()
+
+
+
+def test_production_position_protection_routes_to_guarded_production_oco_methods(tmp_path):
+    """The dormant Production path selects only Production OCO methods."""
+    bot = _bot(tmp_path)
+    bot.config.testnet = False
+    bot.exchange.place_production_protective_oco.return_value = {
+        "order_list_id": "prod-oco-901",
+        "status": "EXECUTING",
+    }
+    bot.exchange.get_production_protective_oco_status_readonly.return_value = {
+        "orderListId": "prod-oco-901",
+        "listOrderStatus": "EXECUTING",
+        "child_order_statuses": [
+            {"order_id": "9011", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+            {"order_id": "9012", "symbol": "BTCUSDT", "status": "NEW", "executed_qty": 0.0},
+        ],
+    }
+    position = {
+        "quantity": 0.01,
+        "stop_loss": 62000.0,
+        "take_profit": 70000.0,
+    }
+
+    bot._install_exchange_protection("BTC/USDT", position)
+
+    bot.exchange.place_production_protective_oco.assert_called_once()
+    bot.exchange.get_production_protective_oco_status_readonly.assert_called_once_with(
+        "BTC/USDT", "prod-oco-901"
+    )
+    bot.exchange.place_protective_oco.assert_not_called()
+    bot.exchange.get_protective_oco_status.assert_not_called()
+    assert position["protection_status"] == "active"
+    assert position["protection_order_list_id"] == "prod-oco-901"
