@@ -46,6 +46,7 @@ def _bot(tmp_path):
 def test_binance_entry_oco_persistence_and_restart_reconciliation(tmp_path):
     """A confirmed entry is protected, persisted, and verifiable after restart."""
     exchange = Mock()
+    exchange.get_open_orders.return_value = []
     exchange.get_balance.return_value = 2000.0
     exchange.get_ticker.return_value = {"ask": 65000.0, "last": 65000.0}
     exchange.place_order.return_value = {
