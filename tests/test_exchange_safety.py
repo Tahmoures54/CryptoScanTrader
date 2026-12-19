@@ -350,3 +350,87 @@ def test_production_readonly_oco_status_fetches_child_states_without_mutations()
     assert exchange.fetch_order.call_count == 2
     # The only native request is GET orderList; no order create/cancel endpoint is used.
     assert exchange.request.call_args.args[2] == "GET"
+
+
+
+def _binance_order_client(*, amount="0.010", market_info=None, ticker=None):
+    exchange = SimpleNamespace(
+        amount_to_precision=Mock(return_value=amount),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        market=Mock(return_value={
+            "id": "BTCUSDT",
+            "limits": {"amount": {"min": 0.001, "max": 10}, "cost": {"min": 5}},
+            "info": {"filters": market_info or []},
+        }),
+        fetch_ticker=Mock(return_value=ticker or {"ask": 1000, "bid": 999, "last": 1000}),
+        create_order=Mock(return_value={"id": "order-1", "status": "open", "filled": 0}),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+    client._call = lambda fn, *args, **kwargs: fn(*args, **kwargs)
+    return client, exchange
+
+
+def test_order_precision_failure_refuses_submission_instead_of_using_raw_quantity():
+    client, exchange = _binance_order_client()
+    exchange.amount_to_precision.side_effect = ValueError("precision unavailable")
+
+    with pytest.raises(ValueError, match="amount precision"):
+        client.place_order("BTC/USDT", "buy", "market", 0.01)
+
+    exchange.create_order.assert_not_called()
+
+
+def test_binance_spot_rejects_quantity_below_market_minimum_before_submission():
+    client, exchange = _binance_order_client(
+        amount="0.0001",
+        market_info=[{"filterType": "LOT_SIZE", "minQty": "0.001", "maxQty": "100"}],
+    )
+
+    with pytest.raises(ValueError, match="minimum amount"):
+        client.place_order("BTC/USDT", "buy", "market", 0.0001)
+
+    exchange.create_order.assert_not_called()
+
+
+def test_binance_spot_rejects_market_order_below_minimum_notional():
+    client, exchange = _binance_order_client(
+        amount="0.001",
+        market_info=[{
+            "filterType": "MIN_NOTIONAL",
+            "minNotional": "10",
+            "applyToMarket": True,
+        }],
+        ticker={"ask": 1000, "last": 1000},
+    )
+
+    with pytest.raises(ValueError, match="minimum notional"):
+        client.place_order("BTC/USDT", "buy", "market", 0.001)
+
+    exchange.create_order.assert_not_called()
+
+
+def test_binance_spot_accepts_order_after_precision_and_market_filter_validation():
+    client, exchange = _binance_order_client(
+        amount="0.010",
+        market_info=[{
+            "filterType": "LOT_SIZE",
+            "minQty": "0.001",
+            "maxQty": "10",
+            "stepSize": "0.001",
+        }, {
+            "filterType": "MIN_NOTIONAL",
+            "minNotional": "5",
+            "applyToMarket": True,
+        }],
+        ticker={"ask": 1000, "last": 1000},
+    )
+
+    result = client.place_order(
+        "BTC/USDT", "buy", "market", 0.01, clientOrderId="cs-valid-test"
+    )
+
+    assert result["order_id"] == "order-1"
+    exchange.create_order.assert_called_once()
+    assert exchange.create_order.call_args.args[3] == pytest.approx(0.01)
