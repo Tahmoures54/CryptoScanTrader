@@ -135,8 +135,8 @@ in [OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
 
 - [x] Python CI on the post-merge `main` commit completed successfully (Python
   3.10, Python 3.11 and full suite).
-- [x] Windows portable package build and frozen self-check completed on the
-  pre-merge release-branch head.
+- [x] Windows portable package build and frozen self-check completed on the exact post-merge `main` commit `93ea19f9fd65522f2856e8374ba22335444fa82a` (workflow run `50491703991`).
+  Artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,276,792 bytes; SHA-256 `852f6dbc06b19efa24dead073eb21b5bea0bb4f46c103416e6e6393e6e1babfa`.
 - [ ] External Binance Spot Testnet order/OCO/partial-fill/cancel/reconnect/
   restart lifecycle executed by an operator and reviewed.
 - [ ] Exposure accounting independently compared with real Testnet balances,
@@ -155,5 +155,4 @@ exposure and fee reserve calculations.
 
 **Release decision:** do not publish 6.1.0 as production-trading software and do
 not enable Binance Production orders until every unchecked P0 item above has
-operator evidence and independent review. The previous Windows artifact is
-not the final artifact for the squash commit on `main`.
+operator evidence and independent review. The exact-main Windows artifact is verified for the squash commit, but clean-machine validation and all external operator gates remain open.
