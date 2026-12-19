@@ -148,6 +148,9 @@ commit; it does not replace the separate clean Windows 10/11 machine, GUI,
 config migration, credential-handling and data-path checks below. Preserve the
 artifact locally if it is needed for later review because the GitHub artifact
 expires on 2027-01-18.
+
+[Open the exact GitHub Actions run and artifact](https://github.com/Tahmoures54/CryptoScanTrader/actions/runs/50525859432).
+
 On a separate clean Windows 10/11 x64 machine or clean VM:
 
 1. Download the package from the GitHub Actions artifact or final GitHub
