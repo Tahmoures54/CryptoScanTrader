@@ -215,10 +215,14 @@ def test_oco_exchange_exception_is_sanitized_before_persisting_recovery_state(tm
     bot.exchange.place_protective_oco.side_effect = RuntimeError(
         f"signature={secret_marker}"
     )
+    position = {
+        "quantity": 0.4,
+        "stop_loss": 98.0,
+        "take_profit": 105.0,
+    }
 
-    with patch("trading.trader.log_trade"):
-        with pytest.raises(RuntimeError):
-            bot._open_position("BTC/USDT", "long", {})
+    with pytest.raises(RuntimeError):
+        bot._install_exchange_protection("BTC/USDT", position)
 
     protection_intents = [
         item for item in bot.pending_orders.values()
