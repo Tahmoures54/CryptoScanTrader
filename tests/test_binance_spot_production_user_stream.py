@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from trading.binance_user_stream_transport import (
+from trading.binance_spot_production_user_stream import (
     BinanceSpotProductionUserStream,
     PRODUCTION_WS_API_URL,
     build_signed_subscription,
