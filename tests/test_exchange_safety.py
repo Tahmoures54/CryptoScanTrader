@@ -454,3 +454,91 @@ def test_binance_notional_filter_honors_independent_market_min_and_max_flags():
         client.place_order("BTC/USDT", "buy", "market", 0.02)
 
     exchange.create_order.assert_not_called()
+
+
+
+def test_production_oco_create_and_cancel_use_exact_production_host_once():
+    exchange = SimpleNamespace(
+        urls={"api": {"public": "https://api.binance.com/api/v3"}},
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        amount_to_precision=Mock(return_value="0.010"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        fetch_ticker=Mock(return_value={"last": 65000}),
+        request=Mock(side_effect=[
+            {
+                "orderListId": 7654,
+                "listClientOrderId": "cs-prod-oco",
+                "listOrderStatus": "EXECUTING",
+                "orders": [{"orderId": 1}, {"orderId": 2}],
+            },
+            {"orderListId": 7654, "listOrderStatus": "ALL_DONE"},
+        ]),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    created = client.place_production_protective_oco(
+        "BTC/USDT", 0.01, 62000, 70000, "cs-prod-oco"
+    )
+    canceled = client.cancel_production_protective_oco("BTC/USDT", "7654")
+
+    assert created["order_list_id"] == "7654"
+    assert canceled["order_list_id"] == "7654"
+    assert exchange.request.call_count == 2
+    create_args = exchange.request.call_args_list[0].args
+    assert create_args[:3] == ("orderList/oco", "private", "POST")
+    assert create_args[3]["symbol"] == "BTCUSDT"
+    assert create_args[3]["side"] == "SELL"
+    assert create_args[3]["listClientOrderId"] == "cs-prod-oco"
+    cancel_args = exchange.request.call_args_list[1].args
+    assert cancel_args[:3] == ("orderList", "private", "DELETE")
+    assert cancel_args[3] == {"symbol": "BTCUSDT", "orderListId": 7654}
+
+
+def test_production_oco_mutations_refuse_testnet_or_sandbox_hosts():
+    for host, sandbox in (
+        ("https://testnet.binance.vision/api/v3", False),
+        ("https://api.binance.com/api/v3", True),
+        ("https://evil.example/api/v3", False),
+    ):
+        exchange = SimpleNamespace(
+            urls={"api": {"public": host}},
+            market=Mock(return_value={"id": "BTCUSDT"}),
+            amount_to_precision=Mock(return_value="0.010"),
+            price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+            fetch_ticker=Mock(return_value={"last": 65000}),
+            request=Mock(),
+        )
+        client = _client(exchange)
+        client.exchange_id = "binance"
+        client._sandbox_enabled = sandbox
+        client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+        with pytest.raises(RuntimeError, match="Production recovery queries"):
+            client.place_production_protective_oco(
+                "BTC/USDT", 0.01, 62000, 70000
+            )
+        with pytest.raises(RuntimeError, match="Production recovery queries"):
+            client.cancel_production_protective_oco("BTC/USDT", "7654")
+        exchange.request.assert_not_called()
+
+
+def test_production_oco_mutations_do_not_retry_ambiguous_responses():
+    exchange = SimpleNamespace(
+        urls={"api": {"public": "https://api.binance.com/api/v3"}},
+        market=Mock(return_value={"id": "BTCUSDT"}),
+        amount_to_precision=Mock(return_value="0.010"),
+        price_to_precision=Mock(side_effect=lambda symbol, value: str(value)),
+        fetch_ticker=Mock(return_value={"last": 65000}),
+        request=Mock(side_effect=TimeoutError("response lost")),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(TimeoutError):
+        client.place_production_protective_oco("BTC/USDT", 0.01, 62000, 70000)
+    exchange.request.assert_called_once()
