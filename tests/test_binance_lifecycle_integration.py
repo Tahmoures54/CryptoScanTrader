@@ -277,7 +277,7 @@ def test_binance_entry_quote_risk_rejects_total_exposure_over_cap(tmp_path):
     bot.positions = {
         "ETH/USDT": {"quantity": 0.2, "entry_price": 100.0}
     }
-    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+    bot.exchange.get_ticker.return_value = {"ask": 100.0, "bid": 100.0}
 
     try:
         bot._validate_entry_quote_risk("BTC/USDT", 0.25)
