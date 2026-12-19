@@ -315,3 +315,18 @@ def test_binance_entry_quote_risk_rejects_symbol_outside_configured_allowlist(tm
     else:
         raise AssertionError("Unconfigured symbol was accepted for entry")
     bot.exchange.get_ticker.assert_not_called()
+
+
+
+def test_binance_entry_quote_risk_rejects_pair_with_wrong_quote_currency(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.quote_currency = "USDT"
+    bot.exchange.get_ticker.return_value = {"ask": 100.0}
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDC", 0.1)
+    except RuntimeError as exc:
+        assert "quote asset does not match" in str(exc)
+    else:
+        raise AssertionError("Entry using a different quote asset was accepted")
+    bot.exchange.get_ticker.assert_not_called()
