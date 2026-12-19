@@ -11,6 +11,16 @@ by the application comes from `core/config.py` (`APP_VERSION`).
 - Additional fail-closed checks for exchange precision, market filters, and
   restart/reconciliation state.
 
+
+### Release evidence refresh (2026-12-19)
+
+- Baseline commit: `634ac7e5c81e2c895d8d0e1a0d9d074a660e4d0d`.
+- Python CI passed on that exact commit (workflow run `50522717937`).
+- Windows Portable Package and frozen self-check passed on that exact commit (workflow run `50522717925`).
+- Windows artifact: `CryptoScanTrader-6.1.0-Windows-x64`, 86,285,558 bytes; artifact ID `17323821467`; SHA-256 `9fea6bce97f1edd438332614c33588ce13a99c7920c0807af328eda343f098de`; expires 2027-01-18.
+- The artifact is a CI portable-package build, not a signed installer and not clean-machine acceptance evidence.
+- Operator commands and pass criteria are in [docs/PREFLIGHT.md](docs/PREFLIGHT.md). Production order submission remains blocked.
+
 ### Status
 - This is a release candidate workstream, not a production-trading release.
 - Production order submission remains disabled.
