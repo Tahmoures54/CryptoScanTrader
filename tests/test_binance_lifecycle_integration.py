@@ -330,3 +330,23 @@ def test_binance_entry_quote_risk_rejects_pair_with_wrong_quote_currency(tmp_pat
     else:
         raise AssertionError("Entry using a different quote asset was accepted")
     bot.exchange.get_ticker.assert_not_called()
+
+
+
+def test_binance_entry_quote_risk_uses_highest_available_market_reference(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.max_order_quote = 50.0
+    bot.config.max_total_exposure_quote = 150.0
+    bot.exchange.get_ticker.return_value = {
+        "ask": 100.0,
+        "last": 200.0,
+        "close": 150.0,
+    }
+
+    try:
+        bot._validate_entry_quote_risk("BTC/USDT", 0.3)
+    except RuntimeError as exc:
+        assert "per-order cap" in str(exc)
+    else:
+        raise AssertionError("Entry cap used a lower reference price and accepted excess notional")
+    bot.exchange.get_balance.assert_not_called()
