@@ -15,6 +15,8 @@ CryptoScanTrader is experimental software and has not been represented as indepe
 
 The current Testnet scripts read `CRYPTOSCAN_BINANCE_TESTNET_API_KEY` and `CRYPTOSCAN_BINANCE_TESTNET_API_SECRET`. Do not place their values in source code or CI logs.
 
+The desktop application can also take the exchange key and secret from `CRYPTOSCAN_EXCHANGE_API_KEY` and `CRYPTOSCAN_EXCHANGE_API_SECRET`. When these variables are set they override the values in the local config file, and `save_config` never writes them to disk. Without them, keys entered in the GUI are stored encrypted, but the encryption key (`status_key.key`) sits next to the config file in the same application-data directory. Treat that as protection against casual reading, not against another process running as the same user. Prefer the environment variables for any account you care about.
+
 ## If a secret was committed
 
 Deleting a secret from the latest branch does not remove it from Git history, forks, caches, or downloaded clones.
