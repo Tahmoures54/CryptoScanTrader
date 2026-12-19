@@ -12,16 +12,24 @@ from trading.binance_user_stream_journal import (
 
 def _bot(tmp_path):
     bot = object.__new__(TradingBot)
-    bot.config = SimpleNamespace(exchange="binance", testnet=True)
+    bot.config = SimpleNamespace(exchange="binance", testnet=True, futures=False)
+    bot.lock = __import__("threading").RLock()
     bot.binance_user_stream_state = new_user_stream_state()
     bot.state_file = tmp_path / "trading_state.json"
     bot.binance_user_stream_journal = BinanceUserStreamJournal(
         tmp_path / "events.jsonl"
     )
+    bot.binance_user_stream_journal_ack_seq = 0
+    bot.binance_user_stream_journal_ack_hash = ""
     bot.positions = {}
     bot.pending_orders = {}
+    bot.current_balance = 0.0
+    bot.total_pnl = 0.0
+    bot.emergency_stop = False
+    bot.emergency_stop_reason = ""
+    bot.daily_risk_date = None
+    bot.daily_start_equity = None
     bot.recovery_required = False
-    bot._persist_state = lambda: True
     return bot
 
 
