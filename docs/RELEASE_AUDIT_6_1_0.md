@@ -104,3 +104,35 @@ CI build and frozen self-check do not replace a clean Windows 10/11 machine test
 ## 8. Production Gate decision
 
 **Production Gate remains closed.** No real-money order submission is authorized by this audit. A small balance or a warning message is not a substitute for Testnet lifecycle evidence, clean-machine acceptance, security review and a separate explicit release decision.
+
+## 9. Verification against the 2026-12-19 execution brief (base `bda26f0`)
+
+This section records what was checked in the repository at `bda26f0` against the
+brief's Phase 0 and Phase 1 requirements. Statuses describe code on `main`. Nothing
+here is evidence of exchange behaviour; that requires the Testnet gates in
+[OPERATOR_VALIDATION_6_1_0.md](OPERATOR_VALIDATION_6_1_0.md).
+
+### 9.1 Phase 0 — state of main and earlier PRs
+
+| Item | Result |
+| --- | --- |
+| `main` | `bda26f0` (`docs: finalize 6.1.0 release audit and operator evidence (#106)`). `Python CI` and `Windows Portable Package` both completed successfully on this commit. |
+| PR #95 | Closed without merge. Its open-order cap landed through #97 (merged). |
+| PR #96 | Closed without merge. Direct Binance Production order and cancel guards landed through #102 (merged). |
+| PR #98, #99 | Closed without merge. Their HTTP 429/5xx coverage is on `main` through #102. |
+| PR #101, #103 | Closed without merge. Superseded by #102 and #104 (both merged). |
+| cancel_order regression (no blind retry) | `tests/test_exchange_safety.py`: `test_generic_order_cancel_is_not_retried_after_ambiguous_timeout`, `test_order_cancellation_is_not_retried_after_http_error` (429/500/503), `test_binance_oco_cancellation_is_not_retried_after_http_error` (429/500/503). Job: `Python CI`, which runs `python -m pytest -q` on Python 3.10 and 3.11. |
+| Production gate tests | `tests/test_production_execution_stays_gated.py` (blocked config, truthy `testnet` value, exact host and single-shot OCO create/cancel, no retry after an ambiguous response); `tests/test_gui_safety_policy.py`; `tests/test_exchange_safety.py::test_generic_binance_order_cancellation_refuses_direct_production_adapter_use`. Job: `Python CI`. |
+
+### 9.2 Phase 1 — gap register
+
+| Brief item | Status on `bda26f0` | Evidence | Remaining gap |
+| --- | --- | --- | --- |
+| 1.1 Window between entry fill and OCO | Implemented as a persisted intent plus recovery lock. The entry and OCO intents are persisted before any exchange mutation. An unverified OCO leaves protection unknown and blocks new entries. Atomic OCO cannot serve as the entry order, so the entry remains a separate order. | `trading/trader.py` (protection path and recovery); `tests/test_binance_lifecycle_integration.py::test_binance_entry_oco_persistence_and_restart_reconciliation`; `tests/test_trading_entry_protection.py`; `tests/test_safety_guards.py::test_restart_recovery_does_not_treat_inactive_oco_as_protected` | No automatic emergency market close. The brief allows manual operator action; see section 2. Crash at each step has not been exercised on Testnet. |
+| 1.2 HTTP policy for reads and writes | Writes (order placement, cancel, OCO create and cancel) make one attempt. Tests cover 429, 500 and 503. Reads go through `CCXTClient._call`, which retries with linear backoff (`backoff × attempt`, default 1.0 s) and excludes fatal errors. | `trading/exchange_ccxt.py` (`_call`, `place_order`, `cancel_order`); `tests/test_exchange_safety.py` (HTTP error tests). | (a) 503 "Unknown error" is not distinguished from 503 "Service Unavailable". Every write failure is treated as unknown and locks the system. This is stricter than the brief and safe, but no automatic path exists for a definite failure. (b) Binance codes -2010, -2011 and -2022 are not mapped. The outcome is still treated as unknown. (c) Read backoff is linear with a 1 s base, not 200/400/800 ms. (d) No `Retry-After` handling was found in `trading/`. |
+| 1.3 Non-atomic OCO outcomes | Partial child fills and missing or partial children are detected. The position is not marked protected, and the recovery lock stays active. | `tests/test_trading_entry_protection.py::test_oco_partial_child_fill_is_not_marked_fully_protected`; `tests/test_safety_guards.py::test_recovery_marks_partial_oco_child_fill_as_ambiguous_exposure` | No state named `PARTIAL_PROTECTION` exists. The behaviour is an unknown-protection lock. The three outcomes (full success, full failure, partial) are not in a single parametrized test. |
+
+### 9.3 Open items carried into the protocol
+
+- Gitleaks was not run for this section. It is not installed in the verification environment.
+- Items (a) to (d) in 9.2 are not required for safety under the current conservative policy. They are required only if the operator wants automatic recovery from definite failures.
