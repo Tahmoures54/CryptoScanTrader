@@ -215,9 +215,13 @@ Remove-Item Env:CRYPTOSCAN_BINANCE_PRODUCTION_API_SECRET
 ```
 
 A successful preflight proves only read access and the reported account
-permissions. Production order placement, OCO protection, user-stream
-reconciliation, partial-fill handling, restart recovery, and risk limits remain
-blocked pending separate implementation and external validation.
+permissions. Production order placement remains blocked pending external Testnet lifecycle
+evidence and independent safety review. The code now contains separate,
+exact-host-guarded Production Spot OCO create/cancel adapter methods and the
+Trader selects Production-specific OCO methods when configured for Production.
+This adapter work is not evidence of live-order safety: the normal configuration
+validator and GUI still refuse Production trading, and no Production order has
+been submitted or validated by this project.
 
 
 ## Operator recovery workflow in the desktop app
