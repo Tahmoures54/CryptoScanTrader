@@ -27,8 +27,8 @@ def test_signed_subscription_uses_sorted_hmac_sha256_parameters():
     assert params["signature"] == expected
     assert params["apiKey"] == "production-test-key"
     assert params["timestamp"] == 1700000000000
-    assert PRODUCTION_WS_API_URL == "wss://ws-api.binance.com/ws-api/v3"
-    assert "binance.com/ws-api" not in PRODUCTION_WS_API_URL
+    assert PRODUCTION_WS_API_URL == "wss://ws-api.binance.com:443/ws-api/v3"
+    assert "testnet" not in PRODUCTION_WS_API_URL
 
 
 @pytest.mark.parametrize(
