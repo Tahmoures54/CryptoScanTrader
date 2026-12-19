@@ -11,10 +11,14 @@ on:
       - "backtesting/**"
       - "gui/**"
       - "learning/**"
+      - "trading/**"
+      - "scripts/**"
+      - "tests/**"
+      - "config/**"
       - "requirements.txt"
       - "CryptoScanTrader.spec"
-      - "scripts/build_windows.ps1"
-      - "docs/EXCHANGE_OPERATIONS.md"
+      - "CryptoScanTrader/**"
+      - "docs/**"
       - ".github/workflows/windows-package.yml"
   push:
     tags:
