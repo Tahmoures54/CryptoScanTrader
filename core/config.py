@@ -19,9 +19,9 @@ Environment Overrides (useful for testing / CI):
     CRYPTOSCANNER_CMC_KEY   - CoinMarketCap API key
     CRYPTOSCANNER_CG_KEY    - CoinGecko API key
 
-Version: 6.0.2
-    - Increased REQUEST_TIMEOUT to 30s, MAX_RETRIES to 5, RETRY_DELAY to 2s
-    - Added 'Extreme' risk level to RISK_LEVELS
+Version: 6.1.0
+    - Release candidate with Binance Spot execution hardening and additional recovery safeguards
+    - Production order submission remains disabled pending external Testnet validation
 """
 from __future__ import annotations
 
