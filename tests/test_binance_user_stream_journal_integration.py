@@ -14,6 +14,7 @@ def _bot(tmp_path):
     bot = object.__new__(TradingBot)
     bot.config = SimpleNamespace(exchange="binance", testnet=True)
     bot.binance_user_stream_state = new_user_stream_state()
+    bot.state_file = tmp_path / "trading_state.json"
     bot.binance_user_stream_journal = BinanceUserStreamJournal(
         tmp_path / "events.jsonl"
     )
@@ -52,3 +53,28 @@ def test_journal_failure_blocks_reducer_and_sets_recovery_lock(tmp_path, monkeyp
     assert bot.binance_user_stream_state["last_event_time"] is None
     assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
     assert bot.recovery_required is True
+
+
+
+def test_startup_requires_reconciliation_when_journal_has_events(tmp_path):
+    bot = _bot(tmp_path)
+    bot.binance_user_stream_journal.append(
+        {"e": "balanceUpdate", "E": 1700000000100, "a": "USDT", "d": "1"}
+    )
+
+    bot._load_persistent_state()
+
+    assert bot.recovery_required is True
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+
+
+def test_startup_fails_closed_when_journal_is_corrupt(tmp_path):
+    bot = _bot(tmp_path)
+    bot.binance_user_stream_journal.path.parent.mkdir(parents=True, exist_ok=True)
+    bot.binance_user_stream_journal.path.write_bytes(b'{"broken":')
+
+    bot._load_persistent_state()
+
+    assert bot.recovery_required is True
+    assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
+    assert "integrity_failure" in bot.binance_user_stream_state["last_error"]
