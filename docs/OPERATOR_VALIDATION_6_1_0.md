@@ -130,7 +130,10 @@ for manually inspecting open exchange orders and protective OCO lists.
 
 The GitHub Actions Windows build previously completed its build and frozen
 self-check on the release branch. That artifact was built from the PR head, not
-from the final squash commit on `main`; it is a candidate only.
+from the final squash commit on `main`; it is a candidate only. The Windows
+workflow is being configured to run on `main` pushes as well, so after the
+validation PR is merged, wait for the new main-commit build and use that artifact
+for the release package review.
 
 On a separate clean Windows 10/11 x64 machine or clean VM:
 
