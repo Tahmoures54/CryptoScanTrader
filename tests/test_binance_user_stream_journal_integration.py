@@ -78,3 +78,42 @@ def test_startup_fails_closed_when_journal_is_corrupt(tmp_path):
     assert bot.recovery_required is True
     assert bot.binance_user_stream_state["needs_rest_reconciliation"] is True
     assert "integrity_failure" in bot.binance_user_stream_state["last_error"]
+
+
+
+def test_production_user_stream_callbacks_share_durable_journal_and_reducer(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.testnet = False
+
+    bot.mark_binance_user_stream_connected()
+    assert bot.binance_user_stream_state["connected"] is True
+
+    payload = {
+        "subscriptionId": 42,
+        "event": {
+            "e": "balanceUpdate",
+            "E": 1700000000200,
+            "a": "USDT",
+            "d": "2",
+        },
+    }
+    result = bot.handle_binance_user_stream_event(payload)
+
+    assert result["accepted"] is True
+    assert bot.binance_user_stream_journal.read_verified() == [payload]
+    assert bot.binance_user_stream_state["last_event_time"] == 1700000000200
+
+
+def test_production_user_stream_rejects_non_binance_or_futures_callbacks(tmp_path):
+    bot = _bot(tmp_path)
+    bot.config.exchange = "other"
+
+    with pytest.raises(RuntimeError, match="Binance Spot only"):
+        bot.mark_binance_user_stream_connected()
+
+    bot.config.exchange = "binance"
+    bot.config.futures = True
+    with pytest.raises(RuntimeError, match="Binance Spot only"):
+        bot.handle_binance_user_stream_event(
+            {"e": "balanceUpdate", "E": 1700000000200, "a": "USDT", "d": "2"}
+        )
