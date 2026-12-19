@@ -583,3 +583,22 @@ def test_generic_order_cancel_rejects_non_mapping_response_as_ambiguous():
         client.cancel_order("BTC/USDT", "order-123")
 
     exchange.cancel_order.assert_called_once()
+
+
+def test_generic_binance_order_submission_refuses_direct_production_adapter_use():
+    exchange = SimpleNamespace(
+        create_order=Mock(),
+        amount_to_precision=Mock(return_value="0.01"),
+    )
+    client = _client(exchange)
+    client.exchange_id = "binance"
+    client._sandbox_enabled = False
+    client.resolve_symbol = Mock(return_value="BTC/USDT")
+
+    with pytest.raises(RuntimeError, match="Direct Binance Production order submission is disabled"):
+        client.place_order(
+            symbol="BTC/USDT", side="buy", order_type="market", quantity=0.01
+        )
+
+    exchange.create_order.assert_not_called()
+    client.resolve_symbol.assert_not_called()
