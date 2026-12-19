@@ -1064,20 +1064,16 @@ class TradingBot:
         event_order_id = str(event.get("i") or "") if isinstance(event, dict) else ""
         event_client_id = str(event.get("c") or "") if isinstance(event, dict) else ""
         event_symbol = str(event.get("s") or "").replace("/", "").upper() if isinstance(event, dict) else ""
-        relevant = (
+        # Every account order/list/balance event can represent external activity
+        # or a fill that changes the account snapshot. Until the automatic REST
+        # reconciler is independently verified, keep entries locked for review.
+        relevant = event_type in {
+            "executionReport", "listStatus", "outboundAccountPosition",
+            "balanceUpdate", "externalLockUpdate",
+        } or bool(
             (order_list_id and order_list_id in tracked_list_ids)
             or event_order_id in pending_order_ids
             or event_client_id in pending_client_ids
-            or event_type in {
-                "outboundAccountPosition", "balanceUpdate", "externalLockUpdate"
-            }
-            or (
-                event_type == "listStatus"
-                and any(
-                    str(symbol).replace("/", "").upper() == event_symbol
-                    for symbol in self.positions
-                )
-            )
         )
         if relevant:
             self.binance_user_stream_state["needs_rest_reconciliation"] = True
